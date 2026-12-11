@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- License changed from Apache-2.0 to MIT.
+
 ## 0.1.0
 
 - Commands run in a container through a configured `exec` (`docker compose exec -T`, `kubectl exec -i`), on save and from the Testing panel; stopping a run stops the command in the container.

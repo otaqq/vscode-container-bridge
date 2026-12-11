@@ -2,7 +2,7 @@
   "name": "vscode-container-checks",
   "displayName": "Container Checks",
   "description": "Run tests, linters and formatter checks inside your containers (Docker, Kubernetes) and show the results in the Testing and Problems panels. Reads JUnit XML, SARIF, or any text through a pattern.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "otaqq",
   "license": "MIT",
   "icon": "images/icon.png",
