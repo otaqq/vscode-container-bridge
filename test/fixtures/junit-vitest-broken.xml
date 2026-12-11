@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="1" failures="1" errors="0" time="0">
+    <testsuite name="src/zz/__tests__/broken.test.ts" timestamp="2026-12-11T02:12:16.677Z" hostname="web-0" tests="1" failures="1" errors="0" skipped="0" time="0">
+        <testcase classname="src/zz/__tests__/broken.test.ts" name="src/zz/__tests__/broken.test.ts" time="0">
+            <failure message="Failed to resolve import &quot;./does-not-exist&quot; from &quot;src/zz/__tests__/broken.test.ts&quot;. Does the file exist?" type="Error">
+Error: Failed to resolve import &quot;./does-not-exist&quot; from &quot;src/zz/__tests__/broken.test.ts&quot;. Does the file exist?
+  Plugin: vite:import-analysis
+  File: /app/src/zz/__tests__/broken.test.ts:1:24
+  1  |  import { missing } from &quot;./does-not-exist&quot;;
+     |                           ^
+  2  |  it(&quot;never runs&quot;, () =&gt; {
+  3  |  	missing();
+ ❯ TransformPluginContext._formatLog node_modules/vite/dist/node/chunks/node.js:8811:39
+ ❯ TransformPluginContext.error node_modules/vite/dist/node/chunks/node.js:8808:14
+ ❯ resolveId node_modules/vite/dist/node/chunks/node.js:27769:18
+ ❯ node_modules/vite/dist/node/chunks/node.js:27868:23
+ ❯ TransformPluginContext.transform node_modules/vite/dist/node/chunks/node.js:27841:4
+ ❯ EnvironmentPluginContainer.transform node_modules/vite/dist/node/chunks/node.js:8581:14
+ ❯ loadAndTransform node_modules/vite/dist/node/chunks/node.js:19126:26
+            </failure>
+        </testcase>
+    </testsuite>
+</testsuites>

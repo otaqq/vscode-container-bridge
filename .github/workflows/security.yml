@@ -1,0 +1,85 @@
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_VERSION: 0.76.0
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Trivy
+        run: |
+          base=https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}
+          f=trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$f" -O "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " $f\$" "trivy_${TRIVY_VERSION}_checksums.txt" | sha256sum -c -
+          mkdir -p bin && tar -xzf "$f" -C bin trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Scan (SARIF)
+        if: github.server_url == 'https://github.com'
+        run: |
+          mkdir -p sarif
+          trivy fs --severity HIGH,CRITICAL --ignore-unfixed --quiet --scanners vuln,misconfig,secret --include-dev-deps --skip-dirs sarif --format sarif -o sarif/trivy-repo.sarif .
+      - if: github.server_url == 'https://github.com'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: sarif/trivy-repo.sarif
+          category: trivy-repo
+
+      - name: Scan (report)
+        if: github.server_url != 'https://github.com'
+        run: |
+          mkdir -p report
+          s=0
+          trivy fs --severity HIGH,CRITICAL --ignore-unfixed --quiet --scanners vuln,misconfig,secret --include-dev-deps --skip-dirs report --exit-code 1 -o report/trivy-repo.txt . || s=1
+          echo "found=$s" >> "$GITHUB_ENV"
+      - name: Report as an issue
+        if: github.server_url != 'https://github.com'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_number }}
+        run: |
+          node <<'JS'
+          const fs = require("fs");
+          const api = `${process.env.GITHUB_SERVER_URL}/api/v1/repos/${process.env.GITHUB_REPOSITORY}`;
+          const headers = { Authorization: `token ${process.env.TOKEN}`, "Content-Type": "application/json" };
+          const call = async (method, path, body) => {
+            const r = await fetch(api + path, { method, headers, body: body && JSON.stringify(body) });
+            if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+            return r.status === 204 ? null : r.json();
+          };
+          const title = "Security scan: vulnerabilities found";
+          const found = process.env.found === "1";
+          (async () => {
+            const open = (await call("GET", "/issues?state=open&type=issues&limit=50")).find((i) => i.title === title);
+            if (found) {
+              const body = [
+                `Run: ${process.env.RUN_URL}`,
+                `### Trivy: repository\n\n\`\`\`\n${fs.readFileSync("report/trivy-repo.txt", "utf8").slice(0, 20000)}\n\`\`\`\n`,
+              ].join("\n");
+              if (open) await call("PATCH", `/issues/${open.number}`, { body });
+              else await call("POST", "/issues", { title, body });
+            } else if (open) {
+              await call("POST", `/issues/${open.number}/comments`, { body: `Clean as of ${process.env.RUN_URL}` });
+              await call("PATCH", `/issues/${open.number}`, { state: "closed" });
+            }
+          })().catch((e) => { console.error(e.message); process.exit(1); });
+          JS

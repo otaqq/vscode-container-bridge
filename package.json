@@ -1,0 +1,251 @@
+{
+  "name": "vscode-container-checks",
+  "displayName": "Container Checks",
+  "description": "Run tests, linters and formatter checks inside your containers (Docker, Kubernetes) and show the results in the Testing and Problems panels. Reads JUnit XML, SARIF, or any text through a pattern.",
+  "version": "0.0.1",
+  "publisher": "otaqq",
+  "license": "Apache-2.0",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/otaqq/vscode-container-checks.git"
+  },
+  "bugs": {
+    "url": "https://github.com/otaqq/vscode-container-checks/issues"
+  },
+  "homepage": "https://github.com/otaqq/vscode-container-checks#readme",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Testing",
+    "Linters"
+  ],
+  "keywords": [
+    "docker",
+    "kubernetes",
+    "container",
+    "junit",
+    "sarif",
+    "test explorer",
+    "linter",
+    "problem matcher"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "containerChecks.showOutput",
+        "title": "Container Checks: Show Output"
+      }
+    ],
+    "configuration": {
+      "title": "Container Checks",
+      "properties": {
+        "containerChecks.targets": {
+          "type": "object",
+          "scope": "resource",
+          "default": {},
+          "markdownDescription": "Containers to run checks in, by name. `exec` is the command that runs a command inside the container (for example `docker compose exec -T app` or `kubectl -n dev exec -i deploy/app --`). `localRoot` (relative to the workspace folder) is the folder mounted or synced at `remoteRoot` in the container.",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "exec",
+              "localRoot",
+              "remoteRoot"
+            ],
+            "properties": {
+              "exec": {
+                "type": "string"
+              },
+              "localRoot": {
+                "type": "string"
+              },
+              "remoteRoot": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "containerChecks.checks": {
+          "type": "array",
+          "scope": "resource",
+          "default": [],
+          "markdownDescription": "Checks to run. In a command, `${files}` becomes the files (relative to the target's `localRoot`) and `${reportFile}` a temporary file in the container whose content is read after the command, for tools that write their report to a file.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "target"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "junit",
+                  "sarif",
+                  "regex"
+                ],
+                "enumDescriptions": [
+                  "JUnit XML test report: Testing and Problems panels.",
+                  "SARIF 2.1.0 log: Problems panel.",
+                  "Text read with `pattern`: Problems panel."
+                ],
+                "description": "The format of the command's output."
+              },
+              "target": {
+                "type": "string",
+                "description": "A name in containerChecks.targets."
+              },
+              "tests": {
+                "type": "string",
+                "description": "Glob of the test files, relative to the target's localRoot (kind junit). They are listed in the Testing panel."
+              },
+              "run": {
+                "type": "string",
+                "description": "Command run inside the container for the given files (${files}), or for everything when there are none."
+              },
+              "onSave": {
+                "type": "object",
+                "properties": {
+                  "files": {
+                    "type": "string",
+                    "description": "Glob, relative to the target's localRoot: saving a matching file runs the check."
+                  },
+                  "run": {
+                    "type": "string",
+                    "description": "Command run inside the container for the saved files (${files}). Defaults to `run`."
+                  }
+                }
+              },
+              "pattern": {
+                "markdownDescription": "For kind `regex`: a regular expression with the group numbers of the parts, as in VS Code problem matchers. An array matches consecutive lines; the last one may `loop`.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "regexp"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "integer"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "column": {
+                        "type": "integer"
+                      },
+                      "endLine": {
+                        "type": "integer"
+                      },
+                      "endColumn": {
+                        "type": "integer"
+                      },
+                      "severity": {
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "integer"
+                      },
+                      "code": {
+                        "type": "integer"
+                      },
+                      "regexp": {
+                        "type": "string"
+                      },
+                      "loop": {
+                        "type": "boolean",
+                        "description": "Last line only: it repeats, one problem per matching line."
+                      }
+                    }
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "regexp"
+                      ],
+                      "properties": {
+                        "file": {
+                          "type": "integer"
+                        },
+                        "line": {
+                          "type": "integer"
+                        },
+                        "column": {
+                          "type": "integer"
+                        },
+                        "endLine": {
+                          "type": "integer"
+                        },
+                        "endColumn": {
+                          "type": "integer"
+                        },
+                        "severity": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "integer"
+                        },
+                        "code": {
+                          "type": "integer"
+                        },
+                        "regexp": {
+                          "type": "string"
+                        },
+                        "loop": {
+                          "type": "boolean",
+                          "description": "Last line only: it repeats, one problem per matching line."
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "warning",
+                  "info",
+                  "hint"
+                ],
+                "description": "Severity of problems whose severity is not given or not understood (kind regex). Default: error."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "npm run build && vsce package --no-dependencies",
+    "build:integration": "esbuild test/integration/index.ts test/integration/*.test.ts --bundle --platform=node --format=cjs --external:vscode --external:mocha --outdir=out/integration",
+    "test:integration": "npm run build && npm run build:integration && node test/integration/run.mjs"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "24.19.4",
+    "@types/vscode": "1.90.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "mocha": "11.8.0",
+    "ovsx": "1.5.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="rspec" tests="3" skipped="1" failures="1" errors="0" time="0.004" timestamp="2026-12-11T10:00:00+09:00" hostname="app-0">
+<properties>
+<property name="seed" value="1234"/>
+</properties>
+<testcase classname="spec.calculator_spec" name="Calculator #add adds two numbers" file="./spec/calculator_spec.rb" time="0.001"></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator #add fails on purpose" file="./spec/calculator_spec.rb" time="0.002"><failure message="
+expected: 3
+     got: 2
+
+(compared using ==)
+" type="RSpec::Expectations::ExpectationNotMetError">Failure/Error: expect(1 + 1).to eq 3
+
+  expected: 3
+       got: 2
+
+  (compared using ==)
+./spec/calculator_spec.rb:10:in `block (3 levels) in &lt;top (required)&gt;&#39;</failure></testcase>
+<testcase classname="spec.calculator_spec" name="Calculator is pending" file="./spec/calculator_spec.rb" time="0.0"><skipped/></testcase>
+</testsuite>

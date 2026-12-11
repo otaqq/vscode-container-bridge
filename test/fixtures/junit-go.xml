@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="1" errors="0" time="0.010">
+	<testsuite tests="2" failures="1" time="0.010" name="example.com/calc" timestamp="2026-12-11T10:00:00+09:00">
+		<properties>
+			<property name="go.version" value="go1.25"></property>
+		</properties>
+		<testcase classname="example.com/calc" name="TestAdd" time="0.000"></testcase>
+		<testcase classname="example.com/calc" name="TestSub" time="0.000">
+			<failure message="Failed" type="">=== RUN   TestSub&#xA;    calc_test.go:15: got 1, want 2&#xA;--- FAIL: TestSub (0.00s)&#xA;</failure>
+		</testcase>
+	</testsuite>
+</testsuites>

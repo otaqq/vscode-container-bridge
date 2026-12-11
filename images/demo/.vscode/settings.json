@@ -1,0 +1,22 @@
+{
+  "containerChecks.targets": {
+    "app": { "exec": "env", "localRoot": ".", "remoteRoot": "." }
+  },
+  "containerChecks.checks": [
+    {
+      "id": "vitest",
+      "kind": "junit",
+      "target": "app",
+      "tests": "src/**/*.test.ts",
+      "run": "vitest run --reporter=junit --outputFile.junit=${reportFile} ${files}",
+      "onSave": { "files": "src/**/*.ts" }
+    },
+    {
+      "id": "tsc",
+      "kind": "regex",
+      "target": "app",
+      "onSave": { "files": "src/**/*.ts", "run": "tsc --noEmit --pretty false -p ." },
+      "pattern": { "regexp": "^(.+?)\\((\\d+),(\\d+)\\): (error|warning) (TS\\d+): (.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "code": 5, "message": 6 }
+    }
+  ]
+}

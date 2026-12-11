@@ -1,0 +1,43 @@
+name: release
+
+# Packages the extension when a version tag (v1.2.3) is pushed, attaches the VSIX to a GitHub release and publishes it
+# to the Visual Studio Marketplace (Trusted Publishing: a policy on the publisher names this repository and release.yml,
+# no secret) and Open VSX (secret OVSX_PAT; skipped when it is not set).
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: xvfb-run -a npm run test:integration
+      - name: Check that the tag matches package.json
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p 'require("./package.json").version')"
+      - run: npm run package
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes ./*.vsix
+      - name: Visual Studio Marketplace
+        run: npx vsce publish --oidc --skip-duplicate --packagePath ./*.vsix
+      - name: Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then echo "OVSX_PAT is not set: skipped"; exit 0; fi
+          npx ovsx publish ./*.vsix

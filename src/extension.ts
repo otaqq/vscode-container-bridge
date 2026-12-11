@@ -1,0 +1,399 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { buildCommandLine, containerScript, expandCommand, reportOutput, usesFiles, usesReportFile } from './command';
+import { placeCases } from './locate';
+import { parseJunit } from './parsers/junit';
+import { parseRegex } from './parsers/regex';
+import { parseSarif } from './parsers/sarif';
+import type { Problem, Severity, TestCaseResult } from './parsers/types';
+import { toRelative, type Roots } from './paths';
+import { runShell } from './runner';
+import { resolveChecks, type ResolvedCheck } from './settings';
+
+const SAVE_DELAY_MS = 300;
+
+/** A configured check in one workspace folder, with what it is doing now. */
+interface Check {
+  folder: vscode.WorkspaceFolder;
+  setting: ResolvedCheck;
+  roots: Roots;
+  /** For test checks (kind junit): the check's item in the Testing panel. */
+  rootItem?: vscode.TestItem;
+  testFiles: Set<string>;
+  diagnostics: vscode.DiagnosticCollection;
+  disposables: vscode.Disposable[];
+  pending: Set<string>;
+  timer?: NodeJS.Timeout;
+  running?: AbortController;
+}
+
+type ItemInfo = { check: Check; file?: string };
+
+let output: vscode.OutputChannel;
+let controller: vscode.TestController;
+let status: vscode.StatusBarItem;
+let checks: Check[] = [];
+const itemInfo = new WeakMap<vscode.TestItem, ItemInfo>();
+
+/** What `activate` returns: the extension's API for other extensions and for tests. */
+export interface Api {
+  testController: vscode.TestController;
+}
+
+export function activate(context: vscode.ExtensionContext): Api {
+  output = vscode.window.createOutputChannel('Container Checks');
+  controller = vscode.tests.createTestController('containerChecks', 'Container Checks');
+  status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
+  status.command = 'containerChecks.showOutput';
+  controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, runRequest, true);
+
+  context.subscriptions.push(
+    output,
+    controller,
+    status,
+    vscode.commands.registerCommand('containerChecks.showOutput', () => output.show()),
+    vscode.workspace.onDidSaveTextDocument(onSave),
+    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('containerChecks') && reload()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => reload()),
+    { dispose: () => disposeChecks() },
+  );
+  reload();
+  return { testController: controller };
+}
+
+export function deactivate(): void {
+  disposeChecks();
+}
+
+function disposeChecks(): void {
+  for (const c of checks) {
+    c.running?.abort();
+    clearTimeout(c.timer);
+    c.diagnostics.dispose();
+    c.disposables.forEach((d) => d.dispose());
+  }
+  checks = [];
+  controller?.items.replace([]);
+}
+
+/** Reads the settings of every workspace folder and lists the test files. */
+function reload(): void {
+  disposeChecks();
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const roots: vscode.TestItem[] = [];
+  for (const folder of folders) {
+    const config = vscode.workspace.getConfiguration('containerChecks', folder.uri);
+    const { checks: resolved, problems } = resolveChecks(config.get('targets'), config.get('checks'));
+    for (const p of problems) log(`[${folder.name}] settings: ${p}`);
+    if (problems.length) {
+      void vscode.window.showWarningMessage(`Container Checks: ${problems.length} problem(s) in the settings of ${folder.name}. See the output.`);
+    }
+    for (const setting of resolved) {
+      const check: Check = {
+        folder,
+        setting,
+        roots: { local: path.join(folder.uri.fsPath, setting.targetSetting.localRoot), remote: setting.targetSetting.remoteRoot },
+        testFiles: new Set(),
+        diagnostics: vscode.languages.createDiagnosticCollection(`container-checks:${setting.id}`),
+        disposables: [],
+        pending: new Set(),
+      };
+      if (setting.kind === 'junit') {
+        const label = folders.length > 1 ? `${setting.id} (${folder.name})` : setting.id;
+        check.rootItem = controller.createTestItem(`${folder.uri.toString()}::${setting.id}`, label);
+        itemInfo.set(check.rootItem, { check });
+        roots.push(check.rootItem);
+        if (setting.tests) void discover(check, setting.tests);
+      }
+      checks.push(check);
+    }
+  }
+  controller.items.replace(roots);
+  log(`${checks.length} check(s): ${checks.map((c) => `${c.setting.id} [${c.folder.name}]`).join(', ') || 'none'}`);
+}
+
+async function discover(check: Check, glob: string): Promise<void> {
+  const pattern = new vscode.RelativePattern(vscode.Uri.file(check.roots.local), glob);
+  const add = (uri: vscode.Uri) => {
+    const rel = toRelative(uri.fsPath, check.roots.local);
+    if (rel) check.testFiles.add(rel);
+    fileItem(check, uri.fsPath);
+  };
+  for (const uri of await vscode.workspace.findFiles(pattern, '**/node_modules/**')) add(uri);
+  const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+  watcher.onDidCreate(add);
+  watcher.onDidDelete((uri) => {
+    const rel = toRelative(uri.fsPath, check.roots.local);
+    if (rel) check.testFiles.delete(rel);
+    check.rootItem?.children.delete(fileItemId(check, uri.fsPath));
+  });
+  check.disposables.push(watcher);
+}
+
+function fileItemId(check: Check, file: string): string {
+  return `${check.rootItem?.id}::${vscode.Uri.file(file).toString()}`;
+}
+
+/** The item of a test file, created when it is not there yet. */
+function fileItem(check: Check, file: string): vscode.TestItem {
+  const root = check.rootItem as vscode.TestItem;
+  const id = fileItemId(check, file);
+  const existing = root.children.get(id);
+  if (existing) return existing;
+  const item = controller.createTestItem(id, toRelative(file, check.roots.local) ?? file, vscode.Uri.file(file));
+  itemInfo.set(item, { check, file });
+  root.children.add(item);
+  return item;
+}
+
+/** ▶ in the Testing panel: runs whole files (or everything). */
+async function runRequest(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
+  const run = controller.createTestRun(request);
+  const groups = new Map<Check, Set<string> | 'all'>();
+  const items = request.include ?? checks.flatMap((c) => (c.rootItem ? [c.rootItem] : []));
+  for (const item of items) {
+    const info = itemInfo.get(item) ?? (item.parent ? itemInfo.get(item.parent) : undefined);
+    if (!info) continue;
+    const current = groups.get(info.check);
+    if (!info.file || current === 'all') groups.set(info.check, 'all');
+    else groups.set(info.check, (current ?? new Set()).add(info.file));
+  }
+
+  try {
+    for (const [check, files] of groups) {
+      if (token.isCancellationRequested) break;
+      const command = check.setting.run ?? check.setting.onSave?.run;
+      if (!command || !check.rootItem) continue;
+      const relative = files === 'all' ? [] : [...files].map((f) => toRelative(f, check.roots.local)).filter((f): f is string => !!f);
+      const started = files === 'all' ? [...childrenOf(check.rootItem)] : [...files].map((f) => fileItem(check, f));
+      started.forEach((i) => run.started(i));
+      await execute(check, command, relative, token, run);
+    }
+  } catch (e) {
+    showError(e, run);
+  } finally {
+    run.end();
+  }
+}
+
+function* childrenOf(item: vscode.TestItem): Iterable<vscode.TestItem> {
+  for (const [, child] of item.children) yield child;
+}
+
+/** Saving a file runs the checks whose `onSave.files` match it. */
+function onSave(doc: vscode.TextDocument): void {
+  for (const check of checks) {
+    const glob = check.setting.onSave?.files;
+    if (!glob) continue;
+    const relative = toRelative(doc.uri.fsPath, check.roots.local);
+    if (!relative) continue;
+    if (vscode.languages.match({ pattern: new vscode.RelativePattern(vscode.Uri.file(check.roots.local), glob) }, doc) === 0) continue;
+    check.pending.add(relative);
+    clearTimeout(check.timer);
+    check.timer = setTimeout(() => void flush(check), SAVE_DELAY_MS);
+  }
+}
+
+/** Runs the check for the saved files; files saved while it runs wait for the next run. */
+async function flush(check: Check): Promise<void> {
+  if (check.running || check.pending.size === 0) return;
+  const files = [...check.pending];
+  check.pending.clear();
+  const command = check.setting.onSave?.run ?? check.setting.run;
+  if (command) {
+    if (check.rootItem) {
+      const run = controller.createTestRun(new vscode.TestRunRequest(), `${check.setting.id}: ${files.join(' ')}`, true);
+      try {
+        await execute(check, command, files, run.token, run);
+      } catch (e) {
+        showError(e, run);
+      } finally {
+        run.end();
+      }
+    } else {
+      const source = new vscode.CancellationTokenSource();
+      try {
+        await execute(check, command, files, source.token);
+      } catch (e) {
+        showError(e);
+      } finally {
+        source.dispose();
+      }
+    }
+  }
+  if (check.pending.size) void flush(check);
+}
+
+async function execute(check: Check, command: string, files: string[], token: vscode.CancellationToken, run?: vscode.TestRun): Promise<void> {
+  const { exec, remoteRoot } = check.setting.targetSetting;
+  const nonce = usesReportFile(command) ? randomBytes(8).toString('hex') : undefined;
+  const reportFile = nonce ? `/tmp/vscode-container-checks-${nonce}.out` : undefined;
+  const inside = expandCommand(command, files, reportFile);
+  const script = containerScript(remoteRoot, inside, nonce && reportFile ? { file: reportFile, nonce } : undefined);
+  const abort = new AbortController();
+  check.running = abort;
+  const cancel = token.onCancellationRequested(() => abort.abort());
+  updateStatus();
+  log(`[${check.folder.name}] ${check.setting.id}: ${exec} -- ${inside}`);
+  const started = Date.now();
+  try {
+    const outcome = await runShell(buildCommandLine(exec, script), check.folder.uri.fsPath, {
+      signal: abort.signal,
+      onStderr: (text) => {
+        output.append(text);
+        run?.appendOutput(text.replace(/\r?\n/g, '\r\n'));
+      },
+    });
+    log(`[${check.folder.name}] ${check.setting.id}: exit ${outcome.code}${outcome.cancelled ? ' (stopped)' : ''} in ${Date.now() - started} ms`);
+    if (outcome.cancelled) return;
+    const report = reportOutput(outcome.stdout, nonce);
+    const scope = usesFiles(command) ? files.map((f) => path.join(check.roots.local, f)) : 'all';
+    if (!applyReport(check, report, scope, outcome.code, run)) {
+      failedToRun(check, `exit ${outcome.code}`, outcome.stderr || outcome.stdout, files, run);
+    }
+  } finally {
+    cancel.dispose();
+    check.running = undefined;
+    updateStatus();
+  }
+}
+
+/**
+ * Reads the report and shows it. False when the command failed without a report: no JUnit or SARIF document, or a
+ * non-zero exit with no line matching the pattern (a tool that finds problems prints them).
+ */
+function applyReport(check: Check, report: string, scope: string[] | 'all', code: number | null, run?: vscode.TestRun): boolean {
+  const s = check.setting;
+  if (s.kind === 'junit') {
+    const raw = parseJunit(report);
+    if (!raw) return code === 0;
+    const cases = placeCases(raw, {
+      roots: check.roots,
+      testFiles: [...check.testFiles],
+      exists: (f) => existsSync(f),
+      read: (f) => {
+        try {
+          return readFileSync(f, 'utf8');
+        } catch {
+          return undefined;
+        }
+      },
+    });
+    if (run) applyTests(check, cases, run, scope);
+    return true;
+  }
+  const problems = s.kind === 'sarif' ? parseSarif(report, check.roots) : parseRegex(report, s.pattern ?? [], s.severity ?? 'error', check.roots);
+  if (!problems) return code === 0;
+  if (s.kind === 'regex' && problems.length === 0 && code !== 0) return false;
+  setDiagnostics(check, problems, scope);
+  return true;
+}
+
+/** Shows test results in the Testing panel, and failures in the Problems panel. */
+function applyTests(check: Check, cases: TestCaseResult[], run: vscode.TestRun, scope: string[] | 'all'): void {
+  const root = check.rootItem as vscode.TestItem;
+  const byFile = new Map<string | undefined, TestCaseResult[]>();
+  for (const c of cases) byFile.set(c.file, [...(byFile.get(c.file) ?? []), c]);
+  const problems: Problem[] = [];
+
+  for (const [file, fileCases] of byFile) {
+    const parent = file ? fileItem(check, file) : root;
+    const uri = file ? vscode.Uri.file(file) : undefined;
+    const items = fileCases.map((c) => {
+      const item = controller.createTestItem(`${parent.id}::${c.id}`, c.name, uri);
+      if (c.line) item.range = new vscode.Range(c.line - 1, 0, c.line - 1, 0);
+      return item;
+    });
+    if (file) parent.children.replace(items);
+    else items.forEach((i) => parent.children.add(i));
+
+    fileCases.forEach((c, i) => {
+      const item = items[i];
+      if (c.status === 'passed') return run.passed(item, c.durationMs);
+      if (c.status === 'skipped') return run.skipped(item);
+      const message = new vscode.TestMessage(c.message ?? c.status);
+      const line = c.failureLine ?? c.line;
+      if (uri && line) message.location = new vscode.Location(uri, new vscode.Position(line - 1, 0));
+      if (c.status === 'errored') run.errored(item, message, c.durationMs);
+      else run.failed(item, message, c.durationMs);
+      if (file) problems.push({ file, line, severity: 'error', message: `${c.name}\n${c.message ?? c.status}` });
+    });
+    if (file) {
+      if (fileCases.some((c) => c.status === 'failed' || c.status === 'errored')) run.failed(parent, []);
+      else if (fileCases.some((c) => c.status === 'passed')) run.passed(parent);
+      else run.skipped(parent);
+    }
+  }
+  const ran = [...byFile.keys()].filter((f): f is string => !!f);
+  setDiagnostics(check, problems, scope === 'all' ? 'all' : [...scope, ...ran]);
+}
+
+/**
+ * Replaces the check's problems: for the files in scope (the command's ${files}) and the files that have problems
+ * now, or all of them when the command looks at everything.
+ */
+function setDiagnostics(check: Check, problems: Problem[], scope: string[] | 'all'): void {
+  if (scope === 'all') check.diagnostics.clear();
+  else for (const f of scope) check.diagnostics.delete(vscode.Uri.file(f));
+  const byFile = new Map<string, vscode.Diagnostic[]>();
+  for (const p of problems) byFile.set(p.file, [...(byFile.get(p.file) ?? []), diagnostic(check, p)]);
+  for (const [file, diagnostics] of byFile) check.diagnostics.set(vscode.Uri.file(file), diagnostics);
+}
+
+const SEVERITY: Record<Severity, vscode.DiagnosticSeverity> = {
+  error: vscode.DiagnosticSeverity.Error,
+  warning: vscode.DiagnosticSeverity.Warning,
+  info: vscode.DiagnosticSeverity.Information,
+  hint: vscode.DiagnosticSeverity.Hint,
+};
+
+function diagnostic(check: Check, p: Problem): vscode.Diagnostic {
+  const line = Math.max((p.line ?? 1) - 1, 0);
+  const column = Math.max((p.column ?? 1) - 1, 0);
+  const endLine = Math.max((p.endLine ?? p.line ?? 1) - 1, line);
+  const endColumn = p.endColumn !== undefined ? Math.max(p.endColumn - 1, 0) : Number.MAX_SAFE_INTEGER;
+  const d = new vscode.Diagnostic(new vscode.Range(line, column, endLine, endColumn), p.message, SEVERITY[p.severity]);
+  d.source = check.setting.id;
+  if (p.code) d.code = p.code;
+  return d;
+}
+
+function failedToRun(check: Check, why: string, text: string, files: string[], run?: vscode.TestRun): void {
+  const message = `${check.setting.id} failed (${why}) without a report:\n${tail(text)}`;
+  log(message);
+  if (run && check.rootItem) {
+    run.appendOutput(message.replace(/\r?\n/g, '\r\n'));
+    const targets = files.length ? files.map((f) => fileItem(check, path.join(check.roots.local, f))) : [check.rootItem];
+    targets.forEach((i) => run.errored(i, new vscode.TestMessage(message)));
+  }
+  void vscode.window.showWarningMessage(`Container Checks: ${check.setting.id} failed to run. See the output.`, 'Show Output').then((a) => a && output.show());
+}
+
+/** An error of the extension itself while showing results: logged, and the run is still ended by the caller. */
+function showError(e: unknown, run?: vscode.TestRun): void {
+  const message = `Container Checks error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`;
+  log(message);
+  run?.appendOutput(message.replace(/\r?\n/g, '\r\n'));
+  void vscode.window.showErrorMessage('Container Checks: could not show the results. See the output.', 'Show Output').then((a) => a && output.show());
+}
+
+function updateStatus(): void {
+  const running = checks.filter((c) => c.running).map((c) => c.setting.id);
+  if (running.length === 0) {
+    status.hide();
+    return;
+  }
+  status.text = `$(sync~spin) ${running.join(', ')}`;
+  status.tooltip = 'Container Checks: running. Click to show the output.';
+  status.show();
+}
+
+function tail(text: string, lines = 20): string {
+  return text.trimEnd().split(/\r?\n/).slice(-lines).join('\n');
+}
+
+function log(line: string): void {
+  output.appendLine(`[${new Date().toLocaleTimeString()}] ${line}`);
+}
