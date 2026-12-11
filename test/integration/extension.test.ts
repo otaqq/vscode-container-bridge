@@ -50,6 +50,21 @@ function recordRuns(controller: vscode.TestController): RunRecord[] {
   return runs;
 }
 
+/**
+ * Runs every test and waits for the run to end. Right after the tests are listed, VS Code may not know them yet and
+ * testing.runAll then runs nothing (seen on 1.90 in CI), so it is called again until a run starts.
+ */
+async function runAll(runs: RunRecord[]): Promise<void> {
+  const before = runs.length;
+  const until = Date.now() + 20000;
+  for (;;) {
+    await vscode.commands.executeCommand('testing.runAll');
+    if (runs.length > before) return;
+    if (Date.now() > until) throw new Error('timed out waiting for a run to start');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 function children(item: vscode.TestItem | vscode.TestItemCollection): vscode.TestItem[] {
   const all: vscode.TestItem[] = [];
   (('children' in item ? item.children : item) as vscode.TestItemCollection).forEach((c) => all.push(c));
@@ -88,9 +103,8 @@ describe('Container Checks', function () {
   });
 
   it('runs everything from the Testing panel and shows each test and the failures', async () => {
-    const before = runs.length;
-    await vscode.commands.executeCommand('testing.runAll');
-    const run = await waitFor('the run to end', () => runs.length > before && runs[runs.length - 1].ended && runs[runs.length - 1]);
+    await runAll(runs);
+    const run = await waitFor('the run to end', () => runs[runs.length - 1].ended && runs[runs.length - 1]);
     assert.equal(lastState(run, 'adds'), 'passed');
     assert.equal(lastState(run, 'subtracts'), 'failed');
     assert.equal(lastState(run, 'works'), 'passed');
