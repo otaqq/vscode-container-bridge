@@ -207,4 +207,4 @@ when the secret `OVSX_PAT` is set.
 
 ## License
 
-Apache-2.0
+MIT
