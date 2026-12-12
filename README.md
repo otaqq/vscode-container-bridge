@@ -197,6 +197,11 @@ server). They run on a copy of `test/integration/fixture`, a workspace whose che
 `env`) instead of a container: a test listing, a run from the Testing panel, a check run on save, and a stopped run.
 `VSCODE_VERSION` picks the VS Code version (default `stable`); CI also runs them on the oldest version in `engines`.
 
+The oldest VS Code in `engines` is 1.100: the integration tests use mocha 12, which is ESM-only and loads only where
+VS Code's Node can `require()` ES modules (1.99 and older fail). `overrides` in `package.json` lift mocha's `glob` and
+vsce's `minimatch` to versions without known advisories; after updating mocha or vsce, check whether they are still
+needed (`npm ls <name>`, `npm audit`).
+
 `images/screenshot.png` is taken by `sh images/screenshot/screenshot.sh` (Hyprland and grim): it opens a copy of
 `images/demo` in VS Code, runs the checks and saves a file with a type error, then takes the window.
 
