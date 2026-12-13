@@ -2,7 +2,7 @@
   "name": "vscode-container-bridge",
   "displayName": "Container Bridge",
   "description": "Run tests and linters inside any number of containers (Docker Compose, Kubernetes) from one window, including multi-root workspaces, and show the results in the Testing and Problems panels. Reads JUnit XML, SARIF, or any text through a pattern.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "otaqq",
   "license": "MIT",
   "icon": "images/icon.png",
