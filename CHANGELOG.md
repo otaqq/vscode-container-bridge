@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - **Restart Language Server** starts a server that gave up starting (its container was down). It failed with "Client is not running and can't be stopped".
 
