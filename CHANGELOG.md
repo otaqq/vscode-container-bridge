@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Language servers in the containers (`containerBridge.languageServers`): started through a target's `exec` when the folder opens, with the paths mapped between `localRoot` and `remoteRoot`. Command **Container Bridge: Restart Language Server**.
 - `pathMaps` on a target: more folders that are in both places, used for check output and language servers.
