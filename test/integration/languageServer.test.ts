@@ -129,3 +129,44 @@ describe('Container Bridge language servers', function () {
     await waitFor('the server to stop', () => !alive(pid), 15000);
   });
 });
+
+/** A server that cannot start until its container is up, like one whose target is down when the window opens. */
+describe('Container Bridge language server that failed to start', function () {
+  this.timeout(60000);
+  let base: string;
+  const config = () => vscode.workspace.getConfiguration('containerBridge', folderUri());
+
+  before(async () => {
+    base = mkdtempSync(path.join(tmpdir(), 'vscode-container-bridge-remote-'));
+    symlinkSync(file('lsp'), path.join(base, 'app'));
+    rmSync(file('lsp/server.pid'), { force: true });
+    await config().update(
+      'targets',
+      { ...config().get<object>('targets'), lsp: { exec: 'env', localRoot: 'lsp', remoteRoot: path.join(base, 'app') } },
+      vscode.ConfigurationTarget.WorkspaceFolder,
+    );
+    await config().update(
+      'languageServers',
+      [{ id: 'down', target: 'lsp', run: 'echo x >> attempts.log; test -f ready || exit 1; node server.js', languages: ['plaintext'] }],
+      vscode.ConfigurationTarget.WorkspaceFolder,
+    );
+  });
+
+  after(async () => {
+    await config().update('languageServers', undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+    rmSync(base, { recursive: true, force: true });
+    for (const f of ['attempts.log', 'ready', 'server.pid']) rmSync(file(`lsp/${f}`), { force: true });
+  });
+
+  it('starts it with Restart Language Server once the target is up', async () => {
+    const attempts = () => (existsSync(file('lsp/attempts.log')) ? readFileSync(file('lsp/attempts.log'), 'utf8').split('\n').length - 1 : 0);
+    await waitFor('the client to give up', () => attempts() >= 5);
+    await new Promise((r) => setTimeout(r, 1000));
+    const given = attempts();
+    writeFileSync(file('lsp/ready'), '');
+    await vscode.commands.executeCommand('containerBridge.restartLanguageServer');
+    const pid = Number(await waitFor('the server pid', () => existsSync(file('lsp/server.pid')) && readFileSync(file('lsp/server.pid'), 'utf8').trim()));
+    assert.ok(alive(pid));
+    assert.equal(attempts(), given + 1);
+  });
+});

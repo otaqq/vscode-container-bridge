@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Restart Language Server** starts a server that gave up starting (its container was down). It failed with "Client is not running and can't be stopped".
+
 ## 0.4.0
 
 - Language servers in the containers (`containerBridge.languageServers`): started through a target's `exec` when the folder opens, with the paths mapped between `localRoot` and `remoteRoot`. Command **Container Bridge: Restart Language Server**.

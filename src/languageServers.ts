@@ -71,8 +71,13 @@ export class LanguageServers implements vscode.Disposable {
   async restart(key: string): Promise<void> {
     const server = this.servers.get(key);
     if (!server) return;
-    this.log(`${label(server.setting, server.folder)}: restarting`);
-    await this.stopProcess(server, () => server.client.restart());
+    const name = label(server.setting, server.folder);
+    this.log(`${name}: restarting`);
+    const { client } = server;
+    // restart() stops first, and a client that is not running (it gave up starting) cannot be stopped: start it
+    await this.stopProcess(server, () =>
+      client.isRunning() ? client.restart() : client.start().catch((e: unknown) => this.log(`${name}: could not start: ${e instanceof Error ? e.message : String(e)}`)),
+    );
   }
 
   dispose(): Promise<void> {
