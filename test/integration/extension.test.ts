@@ -75,13 +75,13 @@ function lastState(run: RunRecord, label: string): State | undefined {
   return run.states.filter((s) => s.label === label).at(-1)?.state;
 }
 
-describe('Container Checks', function () {
+describe('Container Bridge', function () {
   this.timeout(60000);
   let controller: vscode.TestController;
   let runs: RunRecord[];
 
   before(async () => {
-    const extension = vscode.extensions.all.find((e) => e.packageJSON.name === 'vscode-container-checks');
+    const extension = vscode.extensions.all.find((e) => e.packageJSON.name === 'vscode-container-bridge');
     assert.ok(extension, 'the extension is installed');
     controller = ((await extension.activate()) as Api).testController;
     runs = recordRuns(controller);

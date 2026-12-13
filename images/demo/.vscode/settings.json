@@ -1,8 +1,8 @@
 {
-  "containerChecks.targets": {
+  "containerBridge.targets": {
     "app": { "exec": "env", "localRoot": ".", "remoteRoot": "." }
   },
-  "containerChecks.checks": [
+  "containerBridge.checks": [
     {
       "id": "vitest",
       "kind": "junit",

@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const workspace = mkdtempSync(path.join(tmpdir(), 'vscode-container-checks-'));
+const workspace = mkdtempSync(path.join(tmpdir(), 'vscode-container-bridge-'));
 cpSync(path.join(root, 'test/integration/fixture'), workspace, { recursive: true });
 
 try {

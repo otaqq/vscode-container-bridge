@@ -1,6 +1,6 @@
-# Container Checks
+# Container Bridge
 
-Run tests, linters and format checks inside the containers your project already uses (Docker Compose, Kubernetes) and see the results in VS Code. The Testing panel shows ✓ and ✗ for each test. Failures and lint findings show in the Problems panel and as squiggles in the editor.
+Run tests, linters and format checks inside the containers your project already uses (Docker Compose, Kubernetes), any number of them from one window, and see the results in VS Code. The Testing panel shows ✓ and ✗ for each test. Failures and lint findings show in the Problems panel and as squiggles in the editor.
 
 ![Vitest results in the Testing panel, and a test failure and a tsc error in the Problems panel](images/screenshot.png)
 
@@ -8,7 +8,7 @@ You do not have to start anything by hand. Saving a file runs the checks for tha
 
 The extension knows nothing about specific tools. It reads three output formats: **JUnit XML**, **SARIF** and **lines matched by a regular expression**. Your settings say which command to run and which format it prints. That covers RSpec, Vitest, pytest, `go test`, cargo, PHPUnit, busted, ESLint, RuboCop, tsc, Ruff, Prettier and others.
 
-Status: early (0.0.x).
+Status: early (0.x). Formerly published as Container Checks (`otaqq.vscode-container-checks`); see the [changelog](CHANGELOG.md) for moving over.
 
 ## Why
 
@@ -21,7 +21,7 @@ Dev Containers solve this by moving VS Code into a container. But one window rea
 ```mermaid
 flowchart LR
   subgraph vscode["VS Code"]
-    EXT["Container Checks"]
+    EXT["Container Bridge"]
   end
   subgraph c["Container"]
     CMD["your command"]
@@ -43,11 +43,11 @@ Put the settings in the project's `.vscode/settings.json`. They are read separat
 
 ```jsonc
 {
-  "containerChecks.targets": {
+  "containerBridge.targets": {
     "app": { "exec": "docker compose exec -T app", "localRoot": "backend", "remoteRoot": "/app" },
     "web": { "exec": "docker compose exec -T web", "localRoot": "frontend", "remoteRoot": "/app" }
   },
-  "containerChecks.checks": [
+  "containerBridge.checks": [
     {
       "id": "pytest",
       "kind": "junit",
@@ -176,7 +176,7 @@ An example for ESLint's default `stylish` output, where a file name line is foll
 - Runs cover whole files. ▶ on one test runs the test's whole file.
 - Files saved while a check runs are collected and checked when the run finishes.
 - A command counts as failed when it exits with a non-zero code and prints nothing the extension can read: no JUnit or SARIF document, or no line that matches the pattern. The problems stay as they were, a notification appears, and for tests the Testing panel marks the files as errored.
-- The "Container Checks" output channel shows the commands, their stderr and their exit codes. The status bar shows what is running.
+- The "Container Bridge" output channel shows the commands, their stderr and their exit codes. The status bar shows what is running.
 - Linux and macOS only, because the commands run through `sh`.
 
 ## Development

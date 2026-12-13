@@ -13,7 +13,7 @@ async function waitFor(get, ms = 30000) {
 exports.run = async () => {
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const uri = (rel) => vscode.Uri.file(path.join(root, rel));
-  const { testController } = await vscode.extensions.all.find((e) => e.packageJSON.name === 'vscode-container-checks').activate();
+  const { testController } = await vscode.extensions.all.find((e) => e.packageJSON.name === 'vscode-container-bridge').activate();
   await sleep(2000);
 
   const shipping = await vscode.workspace.openTextDocument(uri('src/shipping.ts'));

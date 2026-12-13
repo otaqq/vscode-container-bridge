@@ -21,7 +21,7 @@ export function usesReportFile(command: string): boolean {
 
 /** Printed between the command's output and the report file's content. */
 export function reportMarker(nonce: string): string {
-  return `----- vscode-container-checks report ${nonce} -----`;
+  return `----- vscode-container-bridge report ${nonce} -----`;
 }
 
 /**

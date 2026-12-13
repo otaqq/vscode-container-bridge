@@ -53,7 +53,7 @@ function check(c: Partial<CheckSetting>, targets: Record<string, Partial<Target>
   if (ids.has(c.id)) return 'the id is used twice';
   if (!c.kind || !KINDS.includes(c.kind)) return `"kind" must be one of ${KINDS.join(', ')}`;
   const t = c.target ? targets[c.target] : undefined;
-  if (!t) return `target "${c.target ?? ''}" is not in containerChecks.targets`;
+  if (!t) return `target "${c.target ?? ''}" is not in containerBridge.targets`;
   if (typeof t.exec !== 'string' || typeof t.localRoot !== 'string' || typeof t.remoteRoot !== 'string') {
     return `target "${c.target}" needs "exec", "localRoot" and "remoteRoot"`;
   }

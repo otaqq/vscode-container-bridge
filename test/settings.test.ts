@@ -29,7 +29,7 @@ describe('resolveChecks', () => {
     expect(problems.map((p) => p.replace(/: Invalid regular expression.*/, ': invalid'))).toEqual([
       'check #1: "id" is required',
       'check a: "kind" must be one of junit, sarif, regex',
-      'check b: target "web" is not in containerChecks.targets',
+      'check b: target "web" is not in containerBridge.targets',
       'check c: "run" or "onSave.run" is required',
       'check d: kind "regex" needs "pattern"',
       'check e: pattern (: invalid',

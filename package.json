@@ -1,19 +1,19 @@
 {
-  "name": "vscode-container-checks",
-  "displayName": "Container Checks",
-  "description": "Run tests, linters and formatter checks inside your containers (Docker, Kubernetes) and show the results in the Testing and Problems panels. Reads JUnit XML, SARIF, or any text through a pattern.",
+  "name": "vscode-container-bridge",
+  "displayName": "Container Bridge",
+  "description": "Run tests and linters inside any number of containers (Docker Compose, Kubernetes) from one window, including multi-root workspaces, and show the results in the Testing and Problems panels. Reads JUnit XML, SARIF, or any text through a pattern.",
   "version": "0.2.0",
   "publisher": "otaqq",
   "license": "MIT",
   "icon": "images/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/otaqq/vscode-container-checks.git"
+    "url": "https://github.com/otaqq/vscode-container-bridge.git"
   },
   "bugs": {
-    "url": "https://github.com/otaqq/vscode-container-checks/issues"
+    "url": "https://github.com/otaqq/vscode-container-bridge/issues"
   },
-  "homepage": "https://github.com/otaqq/vscode-container-checks#readme",
+  "homepage": "https://github.com/otaqq/vscode-container-bridge#readme",
   "engines": {
     "vscode": "^1.100.0"
   },
@@ -25,6 +25,8 @@
     "docker",
     "kubernetes",
     "container",
+    "multi-container",
+    "multi-root",
     "junit",
     "sarif",
     "test explorer",
@@ -38,14 +40,14 @@
   "contributes": {
     "commands": [
       {
-        "command": "containerChecks.showOutput",
-        "title": "Container Checks: Show Output"
+        "command": "containerBridge.showOutput",
+        "title": "Container Bridge: Show Output"
       }
     ],
     "configuration": {
-      "title": "Container Checks",
+      "title": "Container Bridge",
       "properties": {
-        "containerChecks.targets": {
+        "containerBridge.targets": {
           "type": "object",
           "scope": "resource",
           "default": {},
@@ -70,7 +72,7 @@
             }
           }
         },
-        "containerChecks.checks": {
+        "containerBridge.checks": {
           "type": "array",
           "scope": "resource",
           "default": [],
@@ -102,7 +104,7 @@
               },
               "target": {
                 "type": "string",
-                "description": "A name in containerChecks.targets."
+                "description": "A name in containerBridge.targets."
               },
               "tests": {
                 "type": "string",

@@ -43,19 +43,19 @@ export interface Api {
 }
 
 export function activate(context: vscode.ExtensionContext): Api {
-  output = vscode.window.createOutputChannel('Container Checks');
-  controller = vscode.tests.createTestController('containerChecks', 'Container Checks');
+  output = vscode.window.createOutputChannel('Container Bridge');
+  controller = vscode.tests.createTestController('containerBridge', 'Container Bridge');
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
-  status.command = 'containerChecks.showOutput';
+  status.command = 'containerBridge.showOutput';
   controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, runRequest, true);
 
   context.subscriptions.push(
     output,
     controller,
     status,
-    vscode.commands.registerCommand('containerChecks.showOutput', () => output.show()),
+    vscode.commands.registerCommand('containerBridge.showOutput', () => output.show()),
     vscode.workspace.onDidSaveTextDocument(onSave),
-    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('containerChecks') && reload()),
+    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('containerBridge') && reload()),
     vscode.workspace.onDidChangeWorkspaceFolders(() => reload()),
     { dispose: () => disposeChecks() },
   );
@@ -84,11 +84,11 @@ function reload(): void {
   const folders = vscode.workspace.workspaceFolders ?? [];
   const roots: vscode.TestItem[] = [];
   for (const folder of folders) {
-    const config = vscode.workspace.getConfiguration('containerChecks', folder.uri);
+    const config = vscode.workspace.getConfiguration('containerBridge', folder.uri);
     const { checks: resolved, problems } = resolveChecks(config.get('targets'), config.get('checks'));
     for (const p of problems) log(`[${folder.name}] settings: ${p}`);
     if (problems.length) {
-      void vscode.window.showWarningMessage(`Container Checks: ${problems.length} problem(s) in the settings of ${folder.name}. See the output.`);
+      void vscode.window.showWarningMessage(`Container Bridge: ${problems.length} problem(s) in the settings of ${folder.name}. See the output.`);
     }
     for (const setting of resolved) {
       const check: Check = {
@@ -96,7 +96,7 @@ function reload(): void {
         setting,
         roots: { local: path.join(folder.uri.fsPath, setting.targetSetting.localRoot), remote: setting.targetSetting.remoteRoot },
         testFiles: new Set(),
-        diagnostics: vscode.languages.createDiagnosticCollection(`container-checks:${setting.id}`),
+        diagnostics: vscode.languages.createDiagnosticCollection(`container-bridge:${setting.id}`),
         disposables: [],
         pending: new Set(),
       };
@@ -229,7 +229,7 @@ async function flush(check: Check): Promise<void> {
 async function execute(check: Check, command: string, files: string[], token: vscode.CancellationToken, run?: vscode.TestRun): Promise<void> {
   const { exec, remoteRoot } = check.setting.targetSetting;
   const nonce = usesReportFile(command) ? randomBytes(8).toString('hex') : undefined;
-  const reportFile = nonce ? `/tmp/vscode-container-checks-${nonce}.out` : undefined;
+  const reportFile = nonce ? `/tmp/vscode-container-bridge-${nonce}.out` : undefined;
   const inside = expandCommand(command, files, reportFile);
   const script = containerScript(remoteRoot, inside, nonce && reportFile ? { file: reportFile, nonce } : undefined);
   const abort = new AbortController();
@@ -368,15 +368,15 @@ function failedToRun(check: Check, why: string, text: string, files: string[], r
     const targets = files.length ? files.map((f) => fileItem(check, path.join(check.roots.local, f))) : [check.rootItem];
     targets.forEach((i) => run.errored(i, new vscode.TestMessage(message)));
   }
-  void vscode.window.showWarningMessage(`Container Checks: ${check.setting.id} failed to run. See the output.`, 'Show Output').then((a) => a && output.show());
+  void vscode.window.showWarningMessage(`Container Bridge: ${check.setting.id} failed to run. See the output.`, 'Show Output').then((a) => a && output.show());
 }
 
 /** An error of the extension itself while showing results: logged, and the run is still ended by the caller. */
 function showError(e: unknown, run?: vscode.TestRun): void {
-  const message = `Container Checks error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`;
+  const message = `Container Bridge error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`;
   log(message);
   run?.appendOutput(message.replace(/\r?\n/g, '\r\n'));
-  void vscode.window.showErrorMessage('Container Checks: could not show the results. See the output.', 'Show Output').then((a) => a && output.show());
+  void vscode.window.showErrorMessage('Container Bridge: could not show the results. See the output.', 'Show Output').then((a) => a && output.show());
 }
 
 function updateStatus(): void {
@@ -386,7 +386,7 @@ function updateStatus(): void {
     return;
   }
   status.text = `$(sync~spin) ${running.join(', ')}`;
-  status.tooltip = 'Container Checks: running. Click to show the output.';
+  status.tooltip = 'Container Bridge: running. Click to show the output.';
   status.show();
 }
 
