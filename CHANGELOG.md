@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Language servers in the containers (`containerBridge.languageServers`): started through a target's `exec` when the folder opens, with the paths mapped between `localRoot` and `remoteRoot`. Command **Container Bridge: Restart Language Server**.
+- `pathMaps` on a target: more folders that are in both places, used for check output and language servers.
+
 ## 0.3.0
 
 - Renamed from Container Checks (`otaqq.vscode-container-checks`) to Container Bridge (`otaqq.vscode-container-bridge`). It is a new extension ID: install Container Bridge and uninstall Container Checks.

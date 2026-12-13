@@ -8,9 +8,10 @@ import { parseJunit } from './parsers/junit';
 import { parseRegex } from './parsers/regex';
 import { parseSarif } from './parsers/sarif';
 import type { Problem, Severity, TestCaseResult } from './parsers/types';
-import { toRelative, type Roots } from './paths';
+import { LanguageServers, type Wanted } from './languageServers';
+import { targetRoots, toRelative, type Roots } from './paths';
 import { runShell } from './runner';
-import { resolveChecks, type ResolvedCheck } from './settings';
+import { resolveChecks, resolveLanguageServers, type ResolvedCheck } from './settings';
 
 const SAVE_DELAY_MS = 300;
 
@@ -34,6 +35,7 @@ type ItemInfo = { check: Check; file?: string };
 let output: vscode.OutputChannel;
 let controller: vscode.TestController;
 let status: vscode.StatusBarItem;
+let servers: LanguageServers;
 let checks: Check[] = [];
 const itemInfo = new WeakMap<vscode.TestItem, ItemInfo>();
 
@@ -48,12 +50,14 @@ export function activate(context: vscode.ExtensionContext): Api {
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
   status.command = 'containerBridge.showOutput';
   controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, runRequest, true);
+  servers = new LanguageServers(log);
 
   context.subscriptions.push(
     output,
     controller,
     status,
     vscode.commands.registerCommand('containerBridge.showOutput', () => output.show()),
+    vscode.commands.registerCommand('containerBridge.restartLanguageServer', restartLanguageServer),
     vscode.workspace.onDidSaveTextDocument(onSave),
     vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('containerBridge') && reload()),
     vscode.workspace.onDidChangeWorkspaceFolders(() => reload()),
@@ -63,8 +67,9 @@ export function activate(context: vscode.ExtensionContext): Api {
   return { testController: controller };
 }
 
-export function deactivate(): void {
+export function deactivate(): Promise<void> | undefined {
   disposeChecks();
+  return servers?.dispose();
 }
 
 function disposeChecks(): void {
@@ -78,14 +83,17 @@ function disposeChecks(): void {
   controller?.items.replace([]);
 }
 
-/** Reads the settings of every workspace folder and lists the test files. */
+/** Reads the settings of every workspace folder, lists the test files and starts the language servers. */
 function reload(): void {
   disposeChecks();
   const folders = vscode.workspace.workspaceFolders ?? [];
   const roots: vscode.TestItem[] = [];
+  const wanted: Wanted[] = [];
   for (const folder of folders) {
     const config = vscode.workspace.getConfiguration('containerBridge', folder.uri);
-    const { checks: resolved, problems } = resolveChecks(config.get('targets'), config.get('checks'));
+    const { checks: resolved, problems: checkProblems } = resolveChecks(config.get('targets'), config.get('checks'));
+    const { servers: serverSettings, problems: serverProblems } = resolveLanguageServers(config.get('targets'), config.get('languageServers'));
+    const problems = [...checkProblems, ...serverProblems];
     for (const p of problems) log(`[${folder.name}] settings: ${p}`);
     if (problems.length) {
       void vscode.window.showWarningMessage(`Container Bridge: ${problems.length} problem(s) in the settings of ${folder.name}. See the output.`);
@@ -94,7 +102,7 @@ function reload(): void {
       const check: Check = {
         folder,
         setting,
-        roots: { local: path.join(folder.uri.fsPath, setting.targetSetting.localRoot), remote: setting.targetSetting.remoteRoot },
+        roots: targetRoots(folder.uri.fsPath, setting.targetSetting),
         testFiles: new Set(),
         diagnostics: vscode.languages.createDiagnosticCollection(`container-bridge:${setting.id}`),
         disposables: [],
@@ -109,9 +117,22 @@ function reload(): void {
       }
       checks.push(check);
     }
+    for (const setting of serverSettings) wanted.push({ folder, setting, roots: targetRoots(folder.uri.fsPath, setting.targetSetting) });
   }
   controller.items.replace(roots);
   log(`${checks.length} check(s): ${checks.map((c) => `${c.setting.id} [${c.folder.name}]`).join(', ') || 'none'}`);
+  log(`${wanted.length} language server(s): ${wanted.map((w) => `${w.setting.id} [${w.folder.name}]`).join(', ') || 'none'}`);
+  void servers.update(wanted);
+}
+
+async function restartLanguageServer(): Promise<void> {
+  const running = servers.list();
+  if (running.length === 0) {
+    void vscode.window.showInformationMessage('Container Bridge: no language server is configured.');
+    return;
+  }
+  const picked = running.length === 1 ? running[0] : await vscode.window.showQuickPick(running, { placeHolder: 'Language server to restart' });
+  if (picked) await servers.restart(picked.key);
 }
 
 async function discover(check: Check, glob: string): Promise<void> {

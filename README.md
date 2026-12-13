@@ -6,6 +6,8 @@ Run tests, linters and format checks inside the containers your project already 
 
 You do not have to start anything by hand. Saving a file runs the checks for that file, and the ▶ buttons in the Testing panel run one file or all of them.
 
+It also starts language servers inside the containers, so completion, go to definition, hover and diagnostics come from the runtime and the dependencies in the container, with the paths mapped to your files.
+
 The extension knows nothing about specific tools. It reads three output formats: **JUnit XML**, **SARIF** and **lines matched by a regular expression**. Your settings say which command to run and which format it prints. That covers RSpec, Vitest, pytest, `go test`, cargo, PHPUnit, busted, ESLint, RuboCop, tsc, Ruff, Prettier and others.
 
 Status: early (0.x). Formerly published as Container Checks (`otaqq.vscode-container-checks`); see the [changelog](CHANGELOG.md) for moving over.
@@ -98,7 +100,8 @@ Put the settings in the project's `.vscode/settings.json`. They are read separat
 |---|---|
 | `targets.<name>.exec` | The command that runs a command inside the container. For Docker Compose: `docker compose exec -T <service>` (the service must be running). For Kubernetes: `kubectl -n <namespace> exec -i deploy/<name> --`. Use `-i`, not `-t`. |
 | `targets.<name>.localRoot` | The folder, relative to the workspace folder, that the container sees at `remoteRoot`. |
-| `targets.<name>.remoteRoot` | An absolute path in the container. Commands run from there. |
+| `targets.<name>.remoteRoot` | An absolute path in the container. Commands and language servers run from there. |
+| `targets.<name>.pathMaps` | Optional. More folders that are in both places, as `[{ "local": "vendor/bundle", "remote": "/usr/local/bundle" }]` (`local` relative to the workspace folder, `remote` absolute). Paths in the container under `remote` are mapped to `local`, in check output and for language servers. The longest match wins. |
 
 Each person can send the same checks to a different place by overriding only `targets` in their own settings, for example Kubernetes instead of Docker Compose.
 
@@ -171,12 +174,49 @@ An example for ESLint's default `stylish` output, where a file name line is foll
 - If the command uses `${files}`, a run replaces only the problems in those files, and in the files whose tests ran.
 - Otherwise the command checks the whole project, as `tsc` does, and a run replaces all of the check's problems.
 
+## Language servers
+
+```jsonc
+{
+  "containerBridge.languageServers": [
+    {
+      "id": "ruby-lsp",
+      "target": "app",
+      "run": "bundle exec ruby-lsp",
+      "languages": ["ruby", "erb"]
+    }
+  ]
+}
+```
+
+| Setting | |
+|---|---|
+| `id` | A name. The server's output channel is `<id> [<folder>]`. |
+| `target` | A name in `containerBridge.targets`. |
+| `run` | The command that starts the server, run in the container from `remoteRoot`. The server must speak LSP on stdin and stdout. |
+| `languages` | Language ids of the files the server handles. Only files inside the target's `localRoot` are sent to it, so two targets can each run a server for the same language. |
+| `files` | Optional. A glob relative to `localRoot`, to send only some of those files. |
+| `initializationOptions` | Optional. Sent as it is in the `initialize` request. |
+| `settings` | Optional. The server's answer when it asks for its settings (`workspace/configuration`), looked up by section: `{ "rubyLsp": { … } }` answers the section `rubyLsp`. A section that is not there gets `null`; VS Code's own settings are not read. |
+
+- A server starts when its folder opens, and stops when the folder closes or the server is removed from the settings. Changing a server's settings or its target restarts it. A server that exits is started again (up to 4 times in 3 minutes), and **Container Bridge: Restart Language Server** restarts one by hand.
+- Paths are mapped both ways: the server sees `remoteRoot` as its root and only workspace folder, and the files at their paths in the container; locations it returns are mapped back to your files. File change events for files outside the target are not sent.
+- `exec` must not allocate a TTY (`docker compose exec -T`, `kubectl exec -i`), or the LSP messages break.
+- The server runs on the server's own terms: its add-ons, formatter and linters are the ones installed in the container. Features of a language extension that are not LSP (a test explorer, custom commands) are not available this way.
+- Locations outside `localRoot` and `pathMaps`, such as a dependency installed only in the container, stay as paths in the container, and VS Code cannot open them.
+- On stop the server gets `shutdown` and `exit`, then stdin closes. If the local process is still there a few seconds later, its process group is stopped.
+
+For JavaScript and TypeScript there are two ways, and the project picks one:
+
+- Install the dependencies where VS Code can read them (for example copy `node_modules` out of the image) and use VS Code's built-in TypeScript support and the ESLint and Prettier extensions. They run on the Node that comes with VS Code, so the machine needs no Node.
+- Or run the servers in the container (for example `vtsls --stdio`) as language servers here. VS Code's built-in TypeScript support then also runs; turn its features off in the settings, or disable it for the workspace. Choose this when the dependencies include native binaries for the container's platform that cannot run on your machine.
+
 ## Notes
 
 - Runs cover whole files. ▶ on one test runs the test's whole file.
 - Files saved while a check runs are collected and checked when the run finishes.
 - A command counts as failed when it exits with a non-zero code and prints nothing the extension can read: no JUnit or SARIF document, or no line that matches the pattern. The problems stay as they were, a notification appears, and for tests the Testing panel marks the files as errored.
-- The "Container Bridge" output channel shows the commands, their stderr and their exit codes. The status bar shows what is running.
+- The "Container Bridge" output channel shows the commands, their stderr and their exit codes, and when language servers start and stop. The status bar shows what is running.
 - Linux and macOS only, because the commands run through `sh`.
 
 ## Development
@@ -194,7 +234,9 @@ npm run package           # .vsix
 
 The integration tests open a VS Code window, so they need a display (use `xvfb-run -a npm run test:integration` on a
 server). They run on a copy of `test/integration/fixture`, a workspace whose checks run local shell commands (`exec` is
-`env`) instead of a container: a test listing, a run from the Testing panel, a check run on save, and a stopped run.
+`env`) instead of a container: a test listing, a run from the Testing panel, a check run on save, and a stopped run. The
+language server tests start a small server (`test/integration/fixture/lsp/server.js`, needs `node` on `PATH`) whose
+`remoteRoot` is a symbolic link elsewhere, so that every path it sees has to be mapped.
 `VSCODE_VERSION` picks the VS Code version (default `stable`); CI also runs them on the oldest version in `engines`.
 
 The oldest VS Code in `engines` is 1.100: the integration tests use mocha 12, which is ESM-only and loads only where

@@ -1,7 +1,7 @@
 {
   "name": "vscode-container-bridge",
   "displayName": "Container Bridge",
-  "description": "Run tests and linters inside any number of containers (Docker Compose, Kubernetes) from one window, including multi-root workspaces, and show the results in the Testing and Problems panels. Reads JUnit XML, SARIF, or any text through a pattern.",
+  "description": "Run tests, linters and language servers inside any number of containers (Docker Compose, Kubernetes) from one window, including multi-root workspaces. Results show in the Testing and Problems panels; completion, go to definition and diagnostics come from servers in the containers. Reads JUnit XML, SARIF, or any text through a pattern.",
   "version": "0.3.0",
   "publisher": "otaqq",
   "license": "MIT",
@@ -31,7 +31,9 @@
     "sarif",
     "test explorer",
     "linter",
-    "problem matcher"
+    "problem matcher",
+    "language server",
+    "lsp"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -42,6 +44,10 @@
       {
         "command": "containerBridge.showOutput",
         "title": "Container Bridge: Show Output"
+      },
+      {
+        "command": "containerBridge.restartLanguageServer",
+        "title": "Container Bridge: Restart Language Server"
       }
     ],
     "configuration": {
@@ -51,7 +57,7 @@
           "type": "object",
           "scope": "resource",
           "default": {},
-          "markdownDescription": "Containers to run checks in, by name. `exec` is the command that runs a command inside the container (for example `docker compose exec -T app` or `kubectl -n dev exec -i deploy/app --`). `localRoot` (relative to the workspace folder) is the folder mounted or synced at `remoteRoot` in the container.",
+          "markdownDescription": "Containers to run checks and language servers in, by name. `exec` is the command that runs a command inside the container (for example `docker compose exec -T app` or `kubectl -n dev exec -i deploy/app --`). `localRoot` (relative to the workspace folder) is the folder mounted or synced at `remoteRoot` in the container. `pathMaps` adds more folders that are in both places (`local` relative to the workspace folder, `remote` absolute).",
           "additionalProperties": {
             "type": "object",
             "required": [
@@ -68,6 +74,27 @@
               },
               "remoteRoot": {
                 "type": "string"
+              },
+              "pathMaps": {
+                "type": "array",
+                "description": "More folders that are in both places, for paths outside localRoot (for example installed dependencies mounted on this machine).",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "local",
+                    "remote"
+                  ],
+                  "properties": {
+                    "local": {
+                      "type": "string",
+                      "description": "Relative to the workspace folder."
+                    },
+                    "remote": {
+                      "type": "string",
+                      "description": "Absolute path in the container."
+                    }
+                  }
+                }
               }
             }
           }
@@ -225,6 +252,53 @@
               }
             }
           }
+        },
+        "containerBridge.languageServers": {
+          "type": "array",
+          "scope": "resource",
+          "default": [],
+          "markdownDescription": "Language servers to start inside a target when the folder is opened. The server talks LSP over stdin and stdout, so `exec` must not allocate a TTY (`docker compose exec -T`, `kubectl exec -i`). Paths are mapped between `localRoot` and `remoteRoot` (and `pathMaps`).",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "target",
+              "run",
+              "languages"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Name of the server, shown in the output and the restart command."
+              },
+              "target": {
+                "type": "string",
+                "description": "A name in containerBridge.targets."
+              },
+              "run": {
+                "type": "string",
+                "description": "Command that starts the server inside the container, in the target's remoteRoot (for example `bundle exec ruby-lsp`)."
+              },
+              "languages": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Language ids of the files the server handles, inside the target's localRoot."
+              },
+              "files": {
+                "type": "string",
+                "description": "Glob, relative to the target's localRoot, to handle only some of those files."
+              },
+              "initializationOptions": {
+                "description": "Sent to the server as it is, in the initialize request."
+              },
+              "settings": {
+                "type": "object",
+                "description": "What the server gets when it asks for its settings (workspace/configuration), by section."
+              }
+            }
+          }
         }
       }
     }
@@ -253,5 +327,8 @@
   "overrides": {
     "glob": "15.0.3",
     "minimatch": "11.0.12"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
   }
 }

@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { toLocal, toRelative } from '../src/paths';
-import { resolveChecks } from '../src/settings';
+import { toLocal, toRelative, toRemote } from '../src/paths';
+import { resolveChecks, resolveLanguageServers, settingsSection } from '../src/settings';
 
 const targets = { app: { exec: 'docker compose exec -T app', localRoot: 'backend', remoteRoot: '/app' } };
 
@@ -42,6 +42,87 @@ describe('resolveChecks', () => {
   it('accepts missing settings', () => {
     expect(resolveChecks(undefined, undefined)).toEqual({ checks: [], problems: [] });
   });
+
+  it('checks the path maps of the target', () => {
+    const withMaps = {
+      ok: { ...targets.app, pathMaps: [{ local: 'vendor/bundle', remote: '/usr/local/bundle' }] },
+      notArray: { ...targets.app, pathMaps: { local: 'a', remote: '/a' } },
+      relative: { ...targets.app, pathMaps: [{ local: 'a', remote: 'a' }] },
+    };
+    const { checks, problems } = resolveChecks(withMaps, [
+      { id: 'a', kind: 'sarif', target: 'ok', run: 'x' },
+      { id: 'b', kind: 'sarif', target: 'notArray', run: 'x' },
+      { id: 'c', kind: 'sarif', target: 'relative', run: 'x' },
+    ]);
+    expect(checks.map((c) => c.id)).toEqual(['a']);
+    expect(problems).toEqual([
+      'check b: target "notArray": "pathMaps" must be a list of { "local", "remote" }',
+      'check c: target "relative": "pathMaps" must be a list of { "local", "remote" }, with "remote" an absolute path',
+    ]);
+  });
+});
+
+describe('resolveLanguageServers', () => {
+  it('resolves a language server with its target', () => {
+    const { servers, problems } = resolveLanguageServers(targets, [
+      { id: 'ruby-lsp', target: 'app', run: 'bundle exec ruby-lsp', languages: ['ruby', 'erb'], files: '**/*.{rb,erb}', settings: { a: 1 } },
+    ]);
+    expect(problems).toEqual([]);
+    expect(servers[0]).toMatchObject({ id: 'ruby-lsp', languages: ['ruby', 'erb'], settings: { a: 1 } });
+    expect(servers[0].targetSetting.remoteRoot).toBe('/app');
+  });
+
+  it('reports what is wrong and keeps the rest', () => {
+    const { servers, problems } = resolveLanguageServers(targets, [
+      { target: 'app', run: 'x', languages: ['ruby'] },
+      { id: 'a', target: 'web', run: 'x', languages: ['ruby'] },
+      { id: 'b', target: 'app', languages: ['ruby'] },
+      { id: 'c', target: 'app', run: 'x' },
+      { id: 'd', target: 'app', run: 'x', languages: ['ruby', 1] },
+      { id: 'e', target: 'app', run: 'x', languages: ['ruby'], files: 1 },
+      { id: 'f', target: 'app', run: 'x', languages: ['ruby'], settings: [] },
+      { id: 'g', target: 'app', run: 'x', languages: ['ruby'] },
+      { id: 'g', target: 'app', run: 'x', languages: ['ruby'] },
+    ]);
+    expect(servers.map((s) => s.id)).toEqual(['g']);
+    expect(problems).toEqual([
+      'language server #1: "id" is required',
+      'language server a: target "web" is not in containerBridge.targets',
+      'language server b: "run" is required',
+      'language server c: "languages" must be a list of language ids',
+      'language server d: "languages" must be a list of language ids',
+      'language server e: "files" must be a glob',
+      'language server f: "settings" must be an object',
+      'language server g: the id is used twice',
+    ]);
+  });
+
+  it('accepts missing settings', () => {
+    expect(resolveLanguageServers(undefined, undefined)).toEqual({ servers: [], problems: [] });
+  });
+});
+
+describe('settingsSection', () => {
+  const settings = { rubyLsp: { formatter: 'rubocop', linters: ['rubocop'] }, 'eslint.run': 'onSave' };
+
+  it('gives the whole settings without a section', () => {
+    expect(settingsSection(settings, undefined)).toEqual(settings);
+  });
+
+  it('follows the dots of the section', () => {
+    expect(settingsSection(settings, 'rubyLsp')).toEqual(settings.rubyLsp);
+    expect(settingsSection(settings, 'rubyLsp.formatter')).toBe('rubocop');
+  });
+
+  it('takes a key with dots as it is written', () => {
+    expect(settingsSection(settings, 'eslint.run')).toBe('onSave');
+  });
+
+  it('gives null for what is not there', () => {
+    expect(settingsSection(settings, 'gopls')).toBeNull();
+    expect(settingsSection(settings, 'rubyLsp.formatter.x')).toBeNull();
+    expect(settingsSection(undefined, 'gopls')).toBeNull();
+  });
 });
 
 describe('paths', () => {
@@ -52,6 +133,31 @@ describe('paths', () => {
     expect(toLocal('./spec/a_spec.rb', roots)).toBe(path.join(roots.local, 'spec', 'a_spec.rb'));
     expect(toLocal('spec/a_spec.rb', roots)).toBe(path.join(roots.local, 'spec', 'a_spec.rb'));
     expect(toLocal('/usr/lib/x.rb', roots)).toBe('/usr/lib/x.rb');
+  });
+
+  describe('with path maps', () => {
+    const mapped = {
+      ...roots,
+      pathMaps: [
+        { local: path.join('/work', 'backend', 'vendor', 'bundle'), remote: '/usr/local/bundle' },
+        { local: path.join('/work', 'gems'), remote: '/app/vendor/gems' },
+      ],
+    };
+
+    it('maps container paths through the map that matches longest', () => {
+      expect(toLocal('/usr/local/bundle/gems/rails/a.rb', mapped)).toBe(path.join('/work', 'backend', 'vendor', 'bundle', 'gems', 'rails', 'a.rb'));
+      expect(toLocal('/app/vendor/gems/x.rb', mapped)).toBe(path.join('/work', 'gems', 'x.rb'));
+      expect(toLocal('/app/app/a.rb', mapped)).toBe(path.join(roots.local, 'app', 'a.rb'));
+      expect(toLocal('/usr/local/bundler', mapped)).toBe('/usr/local/bundler');
+    });
+
+    it('maps local paths to container paths through the map that matches longest', () => {
+      expect(toRemote(path.join('/work', 'backend', 'vendor', 'bundle', 'gems', 'a.rb'), mapped)).toBe('/usr/local/bundle/gems/a.rb');
+      expect(toRemote(path.join('/work', 'gems', 'x.rb'), mapped)).toBe('/app/vendor/gems/x.rb');
+      expect(toRemote(path.join(roots.local, 'app', 'a.rb'), mapped)).toBe('/app/app/a.rb');
+      expect(toRemote(roots.local, mapped)).toBe('/app');
+      expect(toRemote(path.join('/work', 'other', 'a.rb'), mapped)).toBeUndefined();
+    });
   });
 
   it('gives paths relative to the local root', () => {

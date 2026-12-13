@@ -9,6 +9,8 @@ export interface Target {
   exec: string;
   localRoot: string;
   remoteRoot: string;
+  /** More folders that are in both places: `local` relative to the workspace folder, `remote` absolute. */
+  pathMaps?: { local: string; remote: string }[];
 }
 
 export interface CheckSetting {
@@ -24,6 +26,21 @@ export interface CheckSetting {
 
 /** A check with its target, ready to run. */
 export interface ResolvedCheck extends CheckSetting {
+  targetSetting: Target;
+}
+
+export interface LanguageServerSetting {
+  id: string;
+  target: string;
+  run: string;
+  languages: string[];
+  files?: string;
+  initializationOptions?: unknown;
+  settings?: Record<string, unknown>;
+}
+
+/** A language server with its target, ready to start. */
+export interface ResolvedLanguageServer extends LanguageServerSetting {
   targetSetting: Target;
 }
 
@@ -48,15 +65,89 @@ export function resolveChecks(targets: unknown, checks: unknown): { checks: Reso
   return { checks: resolved, problems };
 }
 
+/** Validates the language servers; returns the usable ones and what is wrong with the others. */
+export function resolveLanguageServers(targets: unknown, servers: unknown): { servers: ResolvedLanguageServer[]; problems: string[] } {
+  const problems: string[] = [];
+  const resolved: ResolvedLanguageServer[] = [];
+  const targetMap = (targets && typeof targets === 'object' ? targets : {}) as Record<string, Partial<Target>>;
+  if (!Array.isArray(servers)) return { servers: resolved, problems };
+
+  const ids = new Set<string>();
+  for (const [i, raw] of servers.entries()) {
+    const s = (raw ?? {}) as Partial<LanguageServerSetting>;
+    const problem = checkServer(s, targetMap, ids);
+    if (problem) {
+      problems.push(`language server ${typeof s.id === 'string' && s.id ? s.id : `#${i + 1}`}: ${problem}`);
+      continue;
+    }
+    ids.add(s.id as string);
+    resolved.push({ ...(s as LanguageServerSetting), targetSetting: targetMap[s.target as string] as Target });
+  }
+  return { servers: resolved, problems };
+}
+
+function checkServer(s: Partial<LanguageServerSetting>, targets: Record<string, Partial<Target>>, ids: Set<string>): string | undefined {
+  if (typeof s.id !== 'string' || !s.id) return '"id" is required';
+  if (ids.has(s.id)) return 'the id is used twice';
+  const targetProblem = checkTarget(s.target, targets);
+  if (targetProblem) return targetProblem;
+  if (typeof s.run !== 'string' || !s.run) return '"run" is required';
+  if (!Array.isArray(s.languages) || s.languages.length === 0 || !s.languages.every((l) => typeof l === 'string' && l)) {
+    return '"languages" must be a list of language ids';
+  }
+  if (s.files !== undefined && (typeof s.files !== 'string' || !s.files)) return '"files" must be a glob';
+  if (s.settings !== undefined && !isObject(s.settings)) return '"settings" must be an object';
+  return undefined;
+}
+
+/**
+ * The answer to a server's workspace/configuration item: the part of `settings` under `section` (dots go down a
+ * level, and a key written with dots is also found), all of them without a section, or null.
+ */
+export function settingsSection(settings: Record<string, unknown> | undefined, section: string | undefined): unknown {
+  if (!section) return settings ?? null;
+  let value: unknown = settings;
+  const parts = section.split('.');
+  for (let i = 0; i < parts.length; ) {
+    if (!isObject(value)) return null;
+    // The longest key that matches, so that "eslint.run" is found as one key too
+    let j = parts.length;
+    while (j > i && !Object.hasOwn(value, parts.slice(i, j).join('.'))) j--;
+    if (j === i) return null;
+    value = value[parts.slice(i, j).join('.')];
+    i = j;
+  }
+  return value ?? null;
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function checkTarget(name: string | undefined, targets: Record<string, Partial<Target>>): string | undefined {
+  const t = name ? targets[name] : undefined;
+  if (!t) return `target "${name ?? ''}" is not in containerBridge.targets`;
+  if (typeof t.exec !== 'string' || typeof t.localRoot !== 'string' || typeof t.remoteRoot !== 'string') {
+    return `target "${name}" needs "exec", "localRoot" and "remoteRoot"`;
+  }
+  if (t.pathMaps !== undefined) {
+    const maps: unknown = t.pathMaps;
+    if (!Array.isArray(maps) || !maps.every((m) => isObject(m) && typeof m.local === 'string' && typeof m.remote === 'string')) {
+      return `target "${name}": "pathMaps" must be a list of { "local", "remote" }`;
+    }
+    if (!maps.every((m) => (m.remote as string).startsWith('/'))) {
+      return `target "${name}": "pathMaps" must be a list of { "local", "remote" }, with "remote" an absolute path`;
+    }
+  }
+  return undefined;
+}
+
 function check(c: Partial<CheckSetting>, targets: Record<string, Partial<Target>>, ids: Set<string>): string | undefined {
   if (typeof c.id !== 'string' || !c.id) return '"id" is required';
   if (ids.has(c.id)) return 'the id is used twice';
   if (!c.kind || !KINDS.includes(c.kind)) return `"kind" must be one of ${KINDS.join(', ')}`;
-  const t = c.target ? targets[c.target] : undefined;
-  if (!t) return `target "${c.target ?? ''}" is not in containerBridge.targets`;
-  if (typeof t.exec !== 'string' || typeof t.localRoot !== 'string' || typeof t.remoteRoot !== 'string') {
-    return `target "${c.target}" needs "exec", "localRoot" and "remoteRoot"`;
-  }
+  const targetProblem = checkTarget(c.target, targets);
+  if (targetProblem) return targetProblem;
   if (!c.run && !c.onSave?.run) return '"run" or "onSave.run" is required';
   if (c.severity !== undefined && !SEVERITIES.includes(c.severity)) return `"severity" must be one of ${SEVERITIES.join(', ')}`;
   if (c.kind === 'regex') {
