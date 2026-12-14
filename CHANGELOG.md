@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - `stream: "teamcity"` on a `junit` check: shows each test as soon as it finishes, from TeamCity service messages in the output of `run` and `onSave.run` and in the `results` log. The JUnit report at the end replaces what was shown.
 
