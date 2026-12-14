@@ -4,6 +4,8 @@ import type { Severity } from './parsers/types';
 export type Kind = 'junit' | 'sarif' | 'regex';
 export const KINDS: readonly Kind[] = ['junit', 'sarif', 'regex'];
 const SEVERITIES: readonly Severity[] = ['error', 'warning', 'info', 'hint'];
+export type Stream = 'teamcity';
+export const STREAMS: readonly Stream[] = ['teamcity'];
 
 export interface Target {
   exec: string;
@@ -24,6 +26,8 @@ export interface CheckSetting {
   severity?: Severity;
   /** Test runs started outside (a git hook): their local log, and their JUnit reports in the container. */
   results?: ResultsSetting;
+  /** The format of results that the command's output and the results log give as each test finishes. */
+  stream?: Stream;
 }
 
 export interface ResultsSetting {
@@ -163,6 +167,10 @@ function check(c: Partial<CheckSetting>, targets: Record<string, Partial<Target>
     if (!isObject(r) || typeof r.log !== 'string' || !r.log || typeof r.report !== 'string' || !r.report) {
       return '"results" needs "log" and "report" globs';
     }
+  }
+  if (c.stream !== undefined) {
+    if (c.kind !== 'junit') return '"stream" is only for kind "junit"';
+    if (!STREAMS.includes(c.stream)) return `"stream" must be one of ${STREAMS.join(', ')}`;
   }
   if (!c.run && !c.onSave?.run && !c.results) return '"run", "onSave.run" or "results" is required';
   if (c.severity !== undefined && !SEVERITIES.includes(c.severity)) return `"severity" must be one of ${SEVERITIES.join(', ')}`;

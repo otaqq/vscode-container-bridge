@@ -14,7 +14,7 @@ export interface RunOutcome {
 export function runShell(
   commandLine: string,
   cwd: string,
-  options: { signal?: AbortSignal; onStderr?: (text: string) => void } = {},
+  options: { signal?: AbortSignal; onStdout?: (text: string) => void; onStderr?: (text: string) => void } = {},
 ): Promise<RunOutcome> {
   return new Promise((resolve) => {
     const child = spawn('sh', ['-c', commandLine], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
@@ -24,7 +24,10 @@ export function runShell(
     let settled = false;
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (d: string) => (stdout += d));
+    child.stdout.on('data', (d: string) => {
+      stdout += d;
+      options.onStdout?.(d);
+    });
     child.stderr.on('data', (d: string) => {
       stderr += d;
       options.onStderr?.(d);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `stream: "teamcity"` on a `junit` check: shows each test as soon as it finishes, from TeamCity service messages in the output of `run` and `onSave.run` and in the `results` log. The JUnit report at the end replaces what was shown.
+
 ## 0.5.0
 
 - `results` on a `junit` check: follows test runs that were started outside VS Code, for example by a git hook. A log file on this machine starts the run and shows its output as it grows; removing the file ends the run, and the JUnit reports in the container become its results.

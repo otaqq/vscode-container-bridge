@@ -9,6 +9,7 @@ import { placeCases, type FileLookup } from './locate';
 import { parseJunit } from './parsers/junit';
 import { parseRegex } from './parsers/regex';
 import { parseSarif } from './parsers/sarif';
+import { TeamcityStream } from './parsers/teamcity';
 import type { Problem, Severity, TestCaseResult } from './parsers/types';
 import { LanguageServers, type Wanted } from './languageServers';
 import { targetRoots, toRelative, type Roots } from './paths';
@@ -46,6 +47,8 @@ interface Session {
   reading: Promise<void>;
   /** Looks for the log now and then: removing its folder does not always tell the watcher that the log is gone. */
   check: NodeJS.Timeout;
+  /** Shows each test as the log gives it (`stream`). */
+  stream?: (text: string) => void;
 }
 
 type ItemInfo = { check: Check; file?: string };
@@ -287,6 +290,7 @@ async function execute(check: Check, command: string, files: string[], token: vs
   try {
     const outcome = await runShell(buildCommandLine(exec, script), check.folder.uri.fsPath, {
       signal: abort.signal,
+      onStdout: run && streamResults(check, run),
       onStderr: (text) => {
         output.append(text);
         run?.appendOutput(text.replace(/\r?\n/g, '\r\n'));
@@ -360,15 +364,10 @@ function applyTests(check: Check, cases: TestCaseResult[], run: vscode.TestRun, 
     else items.forEach((i) => parent.children.add(i));
 
     fileCases.forEach((c, i) => {
-      const item = items[i];
-      if (c.status === 'passed') return run.passed(item, c.durationMs);
-      if (c.status === 'skipped') return run.skipped(item);
-      const message = new vscode.TestMessage(c.message ?? c.status);
-      const line = c.failureLine ?? c.line;
-      if (uri && line) message.location = new vscode.Location(uri, new vscode.Position(line - 1, 0));
-      if (c.status === 'errored') run.errored(item, message, c.durationMs);
-      else run.failed(item, message, c.durationMs);
-      if (file) problems.push({ file, line, severity: 'error', message: `${c.name}\n${c.message ?? c.status}` });
+      report(run, items[i], c);
+      if (file && (c.status === 'failed' || c.status === 'errored')) {
+        problems.push({ file, line: c.failureLine ?? c.line, severity: 'error', message: `${c.name}\n${c.message ?? c.status}` });
+      }
     });
     if (file) {
       if (fileCases.some((c) => c.status === 'failed' || c.status === 'errored')) run.failed(parent, []);
@@ -378,6 +377,45 @@ function applyTests(check: Check, cases: TestCaseResult[], run: vscode.TestRun, 
   }
   const ran = [...byFile.keys()].filter((f): f is string => !!f);
   setDiagnostics(check, problems, scope === 'all' ? 'all' : [...scope, ...ran]);
+}
+
+/** Shows the result of one test. */
+function report(run: vscode.TestRun, item: vscode.TestItem, c: TestCaseResult): void {
+  if (c.status === 'passed') return run.passed(item, c.durationMs);
+  if (c.status === 'skipped') return run.skipped(item);
+  const message = new vscode.TestMessage(c.message ?? c.status);
+  const line = c.failureLine ?? c.line;
+  if (c.file && line) message.location = new vscode.Location(vscode.Uri.file(c.file), new vscode.Position(line - 1, 0));
+  if (c.status === 'errored') run.errored(item, message, c.durationMs);
+  else run.failed(item, message, c.durationMs);
+}
+
+/**
+ * Shows each test as the output gives it (`stream`), or undefined when the check has no stream. The first test of a
+ * file replaces the file's tests from earlier runs; the JUnit report at the end replaces what was shown.
+ */
+function streamResults(check: Check, run: vscode.TestRun): ((text: string) => void) | undefined {
+  const root = check.rootItem;
+  if (check.setting.stream !== 'teamcity' || !root) return undefined;
+  const parser = new TeamcityStream();
+  const seen = new Set<vscode.TestItem>();
+  return (text) => {
+    const raw = parser.push(text);
+    if (raw.length === 0) return;
+    for (const c of placeCases(raw, lookup(check))) {
+      const parent: vscode.TestItem = c.file ? fileItem(check, c.file) : root;
+      if (parent !== root && !seen.has(parent)) {
+        seen.add(parent);
+        parent.children.replace([]);
+        run.started(parent);
+      }
+      const id = `${parent.id}::${c.id}`;
+      const item = parent.children.get(id) ?? controller.createTestItem(id, c.name, c.file ? vscode.Uri.file(c.file) : undefined);
+      if (c.line) item.range = new vscode.Range(c.line - 1, 0, c.line - 1, 0);
+      parent.children.add(item);
+      report(run, item, c);
+    }
+  };
 }
 
 /**
@@ -474,6 +512,7 @@ function startSession(check: Check, uri: vscode.Uri): Session {
     decoder: new StringDecoder('utf8'),
     reading: Promise.resolve(),
     check: setInterval(() => existsSync(uri.fsPath) || void endSession(check, uri), LOG_CHECK_MS),
+    stream: streamResults(check, run),
   };
   check.sessions.set(uri.fsPath, session);
   log(`[${check.folder.name}] ${check.setting.id}: following ${toRelative(uri.fsPath, check.folder.uri.fsPath) ?? uri.fsPath}`);
@@ -497,7 +536,9 @@ async function readLog(session: Session, file: string): Promise<void> {
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, session.offset);
     session.offset += bytesRead;
     const text = session.decoder.write(buffer.subarray(0, bytesRead));
-    if (text) session.run.appendOutput(text.replace(/\r?\n/g, '\r\n'));
+    if (!text) return;
+    session.run.appendOutput(text.replace(/\r?\n/g, '\r\n'));
+    session.stream?.(text);
   } finally {
     await handle.close();
   }

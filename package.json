@@ -267,6 +267,13 @@
                     "description": "Glob of the JUnit reports in the container: absolute, or relative to the target's remoteRoot."
                   }
                 }
+              },
+              "stream": {
+                "type": "string",
+                "enum": [
+                  "teamcity"
+                ],
+                "description": "(kind junit) Results that the command's output and the results log give as each test finishes, shown at once. teamcity: TeamCity service messages (rspec-teamcity, vitest-teamcity-reporter and others). The JUnit report at the end replaces them."
               }
             }
           }

@@ -82,6 +82,10 @@ function lastState(run: RunRecord, label: string): State | undefined {
   return run.states.filter((s) => s.label === label).at(-1)?.state;
 }
 
+function states(run: RunRecord, label: string): State[] {
+  return run.states.filter((s) => s.label === label).map((s) => s.state);
+}
+
 describe('Container Bridge', function () {
   this.timeout(60000);
   let controller: vscode.TestController;
@@ -118,6 +122,9 @@ describe('Container Bridge', function () {
     assert.equal(lastState(run, 'waits'), 'passed');
     assert.equal(lastState(run, 'spec/a_spec.txt'), 'failed');
     assert.equal(lastState(run, 'spec/b_spec.txt'), 'passed');
+    // Each test is shown as its output gives it (stream), then again from the report
+    assert.deepEqual(states(run, 'adds'), ['passed', 'passed']);
+    assert.deepEqual(states(run, 'subtracts'), ['failed', 'failed']);
 
     const problems = vscode.languages.getDiagnostics(vscode.Uri.file(file('spec/a_spec.txt')));
     assert.equal(problems.length, 1);
@@ -158,6 +165,14 @@ describe('Container Bridge', function () {
 
     appendFileSync(file('tmp/spec.log'), 'tests running\n');
     await waitFor('the log in the run output', () => run.output.includes('tests running'));
+    assert.ok(!run.ended);
+
+    const at = (rel: string) => `file://${file(rel)}`;
+    appendFileSync(file('tmp/spec.log'), `##teamcity[testStarted name='adds' locationHint='${at('spec/a_spec.txt:1')}']\n##teamcity[testFinished name='adds']\n`);
+    await waitFor('a test shown as the log gives it', () => lastState(run, 'adds') === 'passed');
+    appendFileSync(file('tmp/spec.log'), "##teamcity[testStarted name='subtracts']\n##teamcity[testFailed name='subt");
+    appendFileSync(file('tmp/spec.log'), "racts' message='expected']\n##teamcity[testFinished name='subtracts']\n");
+    await waitFor('a failed test shown as the log gives it', () => lastState(run, 'subtracts') === 'failed');
     assert.ok(!run.ended);
 
     spawnSync('sh', ['bin/junit.sh', 'tmp/results/report.xml'], { cwd: folder() });

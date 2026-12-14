@@ -56,6 +56,16 @@ describe('resolveChecks', () => {
     ]);
   });
 
+  it('accepts stream "teamcity" on a test check', () => {
+    const { checks, problems } = resolveChecks(targets, [
+      { id: 'a', kind: 'junit', target: 'app', run: 'x', stream: 'teamcity' },
+      { id: 'b', kind: 'sarif', target: 'app', run: 'x', stream: 'teamcity' },
+      { id: 'c', kind: 'junit', target: 'app', run: 'x', stream: 'tap' },
+    ]);
+    expect(checks.map((c) => [c.id, c.stream])).toEqual([['a', 'teamcity']]);
+    expect(problems).toEqual(['check b: "stream" is only for kind "junit"', 'check c: "stream" must be one of teamcity']);
+  });
+
   it('accepts missing settings', () => {
     expect(resolveChecks(undefined, undefined)).toEqual({ checks: [], problems: [] });
   });

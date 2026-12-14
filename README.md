@@ -131,6 +131,7 @@ VS Code started from the desktop does not get the PATH your shell sets up. If a 
 | `onSave.run` | The command for saved files. If it is not set, `run` is used. Use it to choose related tests, for example `vitest related` or a script that maps source files to tests. |
 | `pattern` | For `regex` only. See below. |
 | `results` | For `junit` only. Follows test runs that were started outside VS Code, for example by a git hook. See below. |
+| `stream` | For `junit` only. `teamcity`: shows each test as soon as it finishes, from TeamCity service messages in the output. See below. |
 | `severity` | The severity used when the output gives none or gives one the extension does not recognize: `error` (the default), `warning`, `info` or `hint`. |
 
 The commands can use two placeholders:
@@ -166,6 +167,26 @@ A test run can also start outside VS Code, for example in a `pre-push` hook. `re
 When a matching log file appears, the Testing panel starts a run, and the run's output shows the log as it grows. When the file is removed, or its folder is removed, the extension reads the reports once through the target's `exec`, then ends the run. Reports older than the run are skipped. A check with `results` needs no `run`.
 
 The extension watches the log with VS Code's file watcher, so it costs nothing while no run is going on. It runs nothing in the container until the log is removed.
+
+### Each test as it finishes: `stream`
+
+A JUnit report is written when the whole run ends. With `"stream": "teamcity"`, the Testing panel also shows each test as soon as it finishes, from [TeamCity service messages](https://www.jetbrains.com/help/teamcity/service-messages.html#Reporting+Tests) (`##teamcity[testFinished …]`) in the output. The extension reads them from the stdout of `run` and `onSave.run`, and from the `results` log. The JUnit report at the end then replaces what was shown, so it is still needed.
+
+Many test runners can print these messages with a plugin, next to the JUnit report:
+
+```jsonc
+// RSpec, with the rspec-teamcity gem
+"run": "bundle exec rspec --format RspecJunitFormatter --out ${reportFile} --require rspec/teamcity --format Spec::Runner::Formatter::TeamcityFormatter ${files}",
+"stream": "teamcity"
+
+// Vitest, with the vitest-teamcity-reporter package
+"run": "npx vitest run --reporter=junit --outputFile.junit=${reportFile} --reporter=vitest-teamcity-reporter ${files}",
+"stream": "teamcity"
+```
+
+- **File and line:** the extension takes them from the test's `locationHint` when it is a `file://` URL (`file:///app/spec/a_spec.rb:12`). If not, it tries the `flowId` when it is a path, then the suite names, as for JUnit.
+- **Tests that run at the same time:** messages are paired by `flowId` and test name. A runner without `flowId` that runs in parallel processes (for example `parallel_rspec`) can show a test with the same name in the wrong place for a while. The report at the end puts it right.
+- The first test of a file that finishes replaces the file's tests from earlier runs.
 
 ### `sarif`: SARIF 2.1.0
 
