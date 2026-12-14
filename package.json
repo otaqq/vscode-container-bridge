@@ -249,6 +249,24 @@
                   "hint"
                 ],
                 "description": "Severity of problems whose severity is not given or not understood (kind regex). Default: error."
+              },
+              "results": {
+                "type": "object",
+                "description": "Test runs started outside VS Code (a git hook) (kind junit): a local log that a run writes while it runs and removes when it ends, and the JUnit reports it writes in the container. The log is shown in the Test Results while it grows; when it is removed, the reports written since it appeared are read through the target and shown.",
+                "required": [
+                  "log",
+                  "report"
+                ],
+                "properties": {
+                  "log": {
+                    "type": "string",
+                    "description": "Glob of the local log, relative to the workspace folder."
+                  },
+                  "report": {
+                    "type": "string",
+                    "description": "Glob of the JUnit reports in the container: absolute, or relative to the target's remoteRoot."
+                  }
+                }
               }
             }
           }

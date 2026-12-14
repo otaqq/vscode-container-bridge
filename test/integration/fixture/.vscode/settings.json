@@ -3,7 +3,14 @@
     "local": { "exec": "env", "localRoot": ".", "remoteRoot": "." }
   },
   "containerBridge.checks": [
-    { "id": "spec", "kind": "junit", "target": "local", "tests": "spec/*_spec.txt", "run": "sh bin/junit.sh ${reportFile} ${files}" },
+    {
+      "id": "spec",
+      "kind": "junit",
+      "target": "local",
+      "tests": "spec/*_spec.txt",
+      "run": "sh bin/junit.sh ${reportFile} ${files}",
+      "results": { "log": "tmp/spec.log", "report": "tmp/results/*.xml" }
+    },
     { "id": "slow", "kind": "junit", "target": "local", "tests": "slow/*_spec.txt", "run": "sh bin/slow.sh ${reportFile}" },
     {
       "id": "todo",

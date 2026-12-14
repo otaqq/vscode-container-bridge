@@ -1,6 +1,7 @@
 /// <reference types="mocha" />
 import * as assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Api } from '../../src/extension';
@@ -8,6 +9,7 @@ import type { Api } from '../../src/extension';
 type State = 'started' | 'passed' | 'failed' | 'errored' | 'skipped';
 interface RunRecord {
   states: { label: string; state: State }[];
+  output: string;
   ended: boolean;
 }
 
@@ -30,7 +32,7 @@ function recordRuns(controller: vscode.TestController): RunRecord[] {
   const create = controller.createTestRun.bind(controller);
   controller.createTestRun = (...args) => {
     const run = create(...args);
-    const record: RunRecord = { states: [], ended: false };
+    const record: RunRecord = { states: [], output: '', ended: false };
     runs.push(record);
     for (const state of ['started', 'passed', 'failed', 'errored', 'skipped'] as const) {
       type Report = (item: vscode.TestItem, ...rest: unknown[]) => void;
@@ -40,6 +42,11 @@ function recordRuns(controller: vscode.TestController): RunRecord[] {
         report(item, ...rest);
       };
     }
+    const appendOutput = run.appendOutput.bind(run);
+    run.appendOutput = (text, ...rest) => {
+      record.output += text;
+      appendOutput(text, ...rest);
+    };
     const end = run.end.bind(run);
     run.end = () => {
       record.ended = true;
@@ -139,6 +146,39 @@ describe('Container Bridge', function () {
 
     await setText('clean\n');
     await waitFor('the problem to go', () => vscode.languages.getDiagnostics(uri).length === 0);
+  });
+
+  it('follows a run started outside: shows its log while it grows, and its reports when the log is removed', async () => {
+    rmSync(file('tmp'), { recursive: true, force: true });
+    mkdirSync(file('tmp/results'), { recursive: true });
+    const before = runs.length;
+    writeFileSync(file('tmp/spec.log'), 'starting\n');
+    const run = await waitFor('a run for the log', () => runs.length > before && runs[runs.length - 1]);
+    assert.equal(lastState(run, 'spec'), 'started');
+
+    appendFileSync(file('tmp/spec.log'), 'tests running\n');
+    await waitFor('the log in the run output', () => run.output.includes('tests running'));
+    assert.ok(!run.ended);
+
+    spawnSync('sh', ['bin/junit.sh', 'tmp/results/report.xml'], { cwd: folder() });
+    rmSync(file('tmp/spec.log'));
+    await waitFor('the run to end', () => run.ended);
+    assert.equal(lastState(run, 'adds'), 'passed');
+    assert.equal(lastState(run, 'subtracts'), 'failed');
+    assert.equal(lastState(run, 'works'), 'passed');
+    assert.equal(lastState(run, 'spec'), 'failed');
+    const problems = vscode.languages.getDiagnostics(vscode.Uri.file(file('spec/a_spec.txt')));
+    assert.equal(problems.length, 1);
+  });
+
+  it('ends a run started outside when the folder of its log is removed', async () => {
+    mkdirSync(file('tmp/results'), { recursive: true });
+    const before = runs.length;
+    writeFileSync(file('tmp/spec.log'), 'starting\n');
+    const run = await waitFor('a run for the log', () => runs.length > before && runs[runs.length - 1]);
+    spawnSync('sh', ['bin/junit.sh', 'tmp/results/report.xml', 'spec/b_spec.txt'], { cwd: folder() });
+    rmSync(file('tmp'), { recursive: true, force: true });
+    await waitFor('the run to end', () => run.ended, 10000);
   });
 
   it('stops the command when the run is cancelled', async () => {

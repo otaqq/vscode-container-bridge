@@ -22,6 +22,15 @@ export interface CheckSetting {
   onSave?: { files?: string; run?: string };
   pattern?: PatternLine | PatternLine[];
   severity?: Severity;
+  /** Test runs started outside (a git hook): their local log, and their JUnit reports in the container. */
+  results?: ResultsSetting;
+}
+
+export interface ResultsSetting {
+  /** Glob of the local log, relative to the workspace folder. */
+  log: string;
+  /** Glob of the reports in the container: absolute, or relative to the target's remoteRoot. */
+  report: string;
 }
 
 /** A check with its target, ready to run. */
@@ -148,7 +157,14 @@ function check(c: Partial<CheckSetting>, targets: Record<string, Partial<Target>
   if (!c.kind || !KINDS.includes(c.kind)) return `"kind" must be one of ${KINDS.join(', ')}`;
   const targetProblem = checkTarget(c.target, targets);
   if (targetProblem) return targetProblem;
-  if (!c.run && !c.onSave?.run) return '"run" or "onSave.run" is required';
+  if (c.results !== undefined) {
+    if (c.kind !== 'junit') return '"results" is only for kind "junit"';
+    const r: unknown = c.results;
+    if (!isObject(r) || typeof r.log !== 'string' || !r.log || typeof r.report !== 'string' || !r.report) {
+      return '"results" needs "log" and "report" globs';
+    }
+  }
+  if (!c.run && !c.onSave?.run && !c.results) return '"run", "onSave.run" or "results" is required';
   if (c.severity !== undefined && !SEVERITIES.includes(c.severity)) return `"severity" must be one of ${SEVERITIES.join(', ')}`;
   if (c.kind === 'regex') {
     const lines = Array.isArray(c.pattern) ? c.pattern : c.pattern ? [c.pattern] : [];

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `results` on a `junit` check: follows test runs that were started outside VS Code, for example by a git hook. A log file on this machine starts the run and shows its output as it grows; removing the file ends the run, and the JUnit reports in the container become its results.
+
 ## 0.4.1
 
 - **Restart Language Server** starts a server that gave up starting (its container was down). It failed with "Client is not running and can't be stopped".

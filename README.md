@@ -130,6 +130,7 @@ VS Code started from the desktop does not get the PATH your shell sets up. If a 
 | `onSave.files` | A glob relative to `localRoot`. Saving a matching file runs the check for that file. |
 | `onSave.run` | The command for saved files. If it is not set, `run` is used. Use it to choose related tests, for example `vitest related` or a script that maps source files to tests. |
 | `pattern` | For `regex` only. See below. |
+| `results` | For `junit` only. Follows test runs that were started outside VS Code, for example by a git hook. See below. |
 | `severity` | The severity used when the output gives none or gives one the extension does not recognize: `error` (the default), `warning`, `info` or `hint`. |
 
 The commands can use two placeholders:
@@ -147,6 +148,24 @@ JUnit XML has no standard field for the file or the line, so the extension uses 
 - **Line:** the extension takes the `line` attribute if there is one. If not, it searches the file for the test's name. If the `line` attribute is off by one from where the name is (pytest counts from 0), the extension uses the line of the name.
 
 Test cases that cannot be placed in a file are listed under the check itself.
+
+### Runs started outside: `results`
+
+A test run can also start outside VS Code, for example in a `pre-push` hook. `results` lets the Testing panel follow such a run while it goes on, and show its results when it ends:
+
+```jsonc
+"results": {
+  "log": "tmp/test-results/rspec.log",
+  "report": "/tmp/test-results/rspec*.xml"
+}
+```
+
+- `log` is a glob relative to the workspace folder, on this machine. The command that starts the run writes its output there and removes the file when it ends.
+- `report` is a glob in the container, absolute or relative to `remoteRoot`. The test runner writes its JUnit XML there.
+
+When a matching log file appears, the Testing panel starts a run, and the run's output shows the log as it grows. When the file is removed, or its folder is removed, the extension reads the reports once through the target's `exec`, then ends the run. Reports older than the run are skipped. A check with `results` needs no `run`.
+
+The extension watches the log with VS Code's file watcher, so it costs nothing while no run is going on. It runs nothing in the container until the log is removed.
 
 ### `sarif`: SARIF 2.1.0
 
@@ -172,6 +191,7 @@ An example for ESLint's default `stylish` output, where a file name line is foll
 ### Which problems are replaced
 
 - If the command uses `${files}`, a run replaces only the problems in those files, and in the files whose tests ran.
+- A run started outside (`results`) replaces only the problems in the files whose tests ran.
 - Otherwise the command checks the whole project, as `tsc` does, and a run replaces all of the check's problems.
 
 ## Language servers

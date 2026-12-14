@@ -1,19 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import * as path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import * as vscode from 'vscode';
 import { buildCommandLine, containerScript, expandCommand, reportOutput, usesFiles, usesReportFile } from './command';
-import { placeCases } from './locate';
+import { placeCases, type FileLookup } from './locate';
 import { parseJunit } from './parsers/junit';
 import { parseRegex } from './parsers/regex';
 import { parseSarif } from './parsers/sarif';
 import type { Problem, Severity, TestCaseResult } from './parsers/types';
 import { LanguageServers, type Wanted } from './languageServers';
 import { targetRoots, toRelative, type Roots } from './paths';
+import { reportsScript, splitReports, staticFolders } from './results';
 import { runShell } from './runner';
 import { resolveChecks, resolveLanguageServers, type ResolvedCheck } from './settings';
 
 const SAVE_DELAY_MS = 300;
+const LOG_CHECK_MS = 2000;
 
 /** A configured check in one workspace folder, with what it is doing now. */
 interface Check {
@@ -28,6 +32,20 @@ interface Check {
   pending: Set<string>;
   timer?: NodeJS.Timeout;
   running?: AbortController;
+  /** Runs started outside, by the local log they write (`results`). */
+  sessions: Map<string, Session>;
+}
+
+/** A test run started outside: its log is shown while it grows, and its reports are read when the log goes. */
+interface Session {
+  run: vscode.TestRun;
+  startedMs: number;
+  offset: number;
+  decoder: StringDecoder;
+  /** Reading the log, one read at a time. */
+  reading: Promise<void>;
+  /** Looks for the log now and then: removing its folder does not always tell the watcher that the log is gone. */
+  check: NodeJS.Timeout;
 }
 
 type ItemInfo = { check: Check; file?: string };
@@ -75,6 +93,11 @@ export function deactivate(): Promise<void> | undefined {
 function disposeChecks(): void {
   for (const c of checks) {
     c.running?.abort();
+    c.sessions.forEach((s) => {
+      clearInterval(s.check);
+      s.run.end();
+    });
+    c.sessions.clear();
     clearTimeout(c.timer);
     c.diagnostics.dispose();
     c.disposables.forEach((d) => d.dispose());
@@ -107,6 +130,7 @@ function reload(): void {
         diagnostics: vscode.languages.createDiagnosticCollection(`container-bridge:${setting.id}`),
         disposables: [],
         pending: new Set(),
+        sessions: new Map(),
       };
       if (setting.kind === 'junit') {
         const label = folders.length > 1 ? `${setting.id} (${folder.name})` : setting.id;
@@ -114,6 +138,7 @@ function reload(): void {
         itemInfo.set(check.rootItem, { check });
         roots.push(check.rootItem);
         if (setting.tests) void discover(check, setting.tests);
+        if (setting.results) watchResults(check);
       }
       checks.push(check);
     }
@@ -290,18 +315,7 @@ function applyReport(check: Check, report: string, scope: string[] | 'all', code
   if (s.kind === 'junit') {
     const raw = parseJunit(report);
     if (!raw) return code === 0;
-    const cases = placeCases(raw, {
-      roots: check.roots,
-      testFiles: [...check.testFiles],
-      exists: (f) => existsSync(f),
-      read: (f) => {
-        try {
-          return readFileSync(f, 'utf8');
-        } catch {
-          return undefined;
-        }
-      },
-    });
+    const cases = placeCases(raw, lookup(check));
     if (run) applyTests(check, cases, run, scope);
     return true;
   }
@@ -310,6 +324,21 @@ function applyReport(check: Check, report: string, scope: string[] | 'all', code
   if (s.kind === 'regex' && problems.length === 0 && code !== 0) return false;
   setDiagnostics(check, problems, scope);
   return true;
+}
+
+function lookup(check: Check): FileLookup {
+  return {
+    roots: check.roots,
+    testFiles: [...check.testFiles],
+    exists: (f) => existsSync(f),
+    read: (f) => {
+      try {
+        return readFileSync(f, 'utf8');
+      } catch {
+        return undefined;
+      }
+    },
+  };
 }
 
 /** Shows test results in the Testing panel, and failures in the Problems panel. */
@@ -401,7 +430,7 @@ function showError(e: unknown, run?: vscode.TestRun): void {
 }
 
 function updateStatus(): void {
-  const running = checks.filter((c) => c.running).map((c) => c.setting.id);
+  const running = checks.filter((c) => c.running || c.sessions.size > 0).map((c) => c.setting.id);
   if (running.length === 0) {
     status.hide();
     return;
@@ -409,6 +438,116 @@ function updateStatus(): void {
   status.text = `$(sync~spin) ${running.join(', ')}`;
   status.tooltip = 'Container Bridge: running. Click to show the output.';
   status.show();
+}
+
+/** Follows the local logs of test runs started outside (`results`): a new log starts a run, and its end ends it. */
+function watchResults(check: Check): void {
+  const results = check.setting.results as NonNullable<ResolvedCheck['results']>;
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(check.folder, results.log));
+  const follow = (uri: vscode.Uri) => {
+    const session = check.sessions.get(uri.fsPath) ?? startSession(check, uri);
+    session.reading = session.reading.then(() => readLog(session, uri.fsPath));
+  };
+  watcher.onDidCreate(follow);
+  watcher.onDidChange(follow);
+  watcher.onDidDelete((uri) => void endSession(check, uri));
+  check.disposables.push(watcher);
+  // A log written right after its folder is made may come as the folder's event only: look in new folders too
+  const pattern = new vscode.RelativePattern(check.folder, results.log);
+  for (const dir of staticFolders(results.log)) {
+    const folderWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(check.folder, dir), false, true, true);
+    folderWatcher.onDidCreate(async () => {
+      for (const uri of await vscode.workspace.findFiles(pattern)) if (!check.sessions.has(uri.fsPath)) follow(uri);
+    });
+    check.disposables.push(folderWatcher);
+  }
+}
+
+
+function startSession(check: Check, uri: vscode.Uri): Session {
+  const run = controller.createTestRun(new vscode.TestRunRequest(), `${check.setting.id}: ${path.basename(uri.fsPath)}`, true);
+  if (check.rootItem) run.started(check.rootItem);
+  const session: Session = {
+    run,
+    startedMs: Date.now(),
+    offset: 0,
+    decoder: new StringDecoder('utf8'),
+    reading: Promise.resolve(),
+    check: setInterval(() => existsSync(uri.fsPath) || void endSession(check, uri), LOG_CHECK_MS),
+  };
+  check.sessions.set(uri.fsPath, session);
+  log(`[${check.folder.name}] ${check.setting.id}: following ${toRelative(uri.fsPath, check.folder.uri.fsPath) ?? uri.fsPath}`);
+  updateStatus();
+  return session;
+}
+
+/** Shows what was added to the log since the last read; a log that got shorter was written again from the start. */
+async function readLog(session: Session, file: string): Promise<void> {
+  let handle;
+  try {
+    handle = await open(file, 'r');
+  } catch {
+    return;
+  }
+  try {
+    const { size } = await handle.stat();
+    if (size < session.offset) session.offset = 0;
+    if (size === session.offset) return;
+    const buffer = Buffer.alloc(size - session.offset);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, session.offset);
+    session.offset += bytesRead;
+    const text = session.decoder.write(buffer.subarray(0, bytesRead));
+    if (text) session.run.appendOutput(text.replace(/\r?\n/g, '\r\n'));
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The log is gone: reads the reports written since the run started, shows them and ends the run. */
+async function endSession(check: Check, uri: vscode.Uri): Promise<void> {
+  const session = check.sessions.get(uri.fsPath);
+  if (!session) return;
+  check.sessions.delete(uri.fsPath);
+  clearInterval(session.check);
+  const { run } = session;
+  try {
+    await session.reading;
+    const { exec, remoteRoot } = check.setting.targetSetting;
+    const report = (check.setting.results as NonNullable<ResolvedCheck['results']>).report;
+    const nonce = randomBytes(8).toString('hex');
+    // A little earlier than the log, for a container clock that is a bit behind
+    const script = containerScript(remoteRoot, reportsScript(report, session.startedMs / 1000 - 5, nonce));
+    const outcome = await runShell(buildCommandLine(exec, script), check.folder.uri.fsPath);
+    const reports = splitReports(outcome.stdout, nonce);
+    log(`[${check.folder.name}] ${check.setting.id}: the log is gone; ${reports.length} report(s) in ${report}`);
+    const cases: TestCaseResult[] = [];
+    for (const r of reports) {
+      const raw = parseJunit(r.content);
+      if (!raw) {
+        log(`[${check.folder.name}] ${check.setting.id}: could not read the report ${r.file}`);
+        continue;
+      }
+      cases.push(...placeCases(raw, lookup(check)));
+    }
+    if (reports.length === 0 || cases.length === 0) {
+      const why = outcome.code === 0 ? `no report in ${report}` : `could not read the reports (exit ${outcome.code}):\n${tail(outcome.stderr)}`;
+      const message = `${check.setting.id}: ${why}`;
+      log(message);
+      run.appendOutput(`\r\n${message.replace(/\r?\n/g, '\r\n')}\r\n`);
+      if (check.rootItem) run.errored(check.rootItem, new vscode.TestMessage(message));
+      return;
+    }
+    applyTests(check, cases, run, []);
+    if (check.rootItem) {
+      if (cases.some((c) => c.status === 'failed' || c.status === 'errored')) run.failed(check.rootItem, []);
+      else run.passed(check.rootItem);
+    }
+  } catch (e) {
+    showError(e, run);
+  } finally {
+    run.end();
+    updateStatus();
+  }
 }
 
 function tail(text: string, lines = 20): string {

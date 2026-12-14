@@ -30,12 +30,29 @@ describe('resolveChecks', () => {
       'check #1: "id" is required',
       'check a: "kind" must be one of junit, sarif, regex',
       'check b: target "web" is not in containerBridge.targets',
-      'check c: "run" or "onSave.run" is required',
+      'check c: "run", "onSave.run" or "results" is required',
       'check d: kind "regex" needs "pattern"',
       'check e: pattern (: invalid',
       'check f: the pattern needs a "file" group',
       'check g: "severity" must be one of error, warning, info, hint',
       'check h: the id is used twice',
+    ]);
+  });
+
+  it('accepts results on a test check, also without a command', () => {
+    const results = { log: 'tmp/test-results/rspec.log', report: '/tmp/test-results/rspec*.xml' };
+    const { checks, problems } = resolveChecks(targets, [
+      { id: 'a', kind: 'junit', target: 'app', results },
+      { id: 'b', kind: 'sarif', target: 'app', run: 'x', results },
+      { id: 'c', kind: 'junit', target: 'app', results: { log: 'x.log' } },
+      { id: 'd', kind: 'junit', target: 'app', results: 'x.log' },
+    ]);
+    expect(checks.map((c) => c.id)).toEqual(['a']);
+    expect(checks[0].results).toEqual(results);
+    expect(problems).toEqual([
+      'check b: "results" is only for kind "junit"',
+      'check c: "results" needs "log" and "report" globs',
+      'check d: "results" needs "log" and "report" globs',
     ]);
   });
 
